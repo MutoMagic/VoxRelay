@@ -1,6 +1,6 @@
 # Issue tracker（GitHub）
 
-Issue 和规格说明保存在 `MutoMagic/edge-tts-api` 的 GitHub Issues。首次写入前用 `gh repo view --json nameWithOwner` 核对目标。默认目标不同时，用 `--repo MutoMagic/edge-tts-api` 指定仓库。
+Issue 和规格说明保存在 `MutoMagic/VoxRelay` 的 GitHub Issues。首次写入前用 `gh repo view --json nameWithOwner` 核对目标。默认目标不同时，用 `--repo MutoMagic/VoxRelay` 指定仓库。
 
 ## Issue 操作
 
