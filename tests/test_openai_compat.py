@@ -116,6 +116,8 @@ def test_openai_converts_speed_and_defaults_to_mp3(
     ("param", "value", "code"),
     [
         ("model", "tts-1-hd", None),
+        ("ruleset", "弹幕", "unknown_parameter"),
+        ("input", "$TTSTEXT", None),
         ("input", " \t", None),
         ("speed", True, None),
         ("speed", "1.2", None),
@@ -137,6 +139,16 @@ def test_openai_rejects_unsupported_request_values(
     )
 
     assert_openai_error(response, param=param, code=code)
+    assert edge_requests == []
+
+
+@pytest.mark.parametrize("missing", ["model", "input"])
+def test_post_requires_model_and_input(
+    client: FlaskClient, edge_requests: list[tuple[str, str, str]], missing: str
+) -> None:
+    payload = READ_ALOUD_REQUEST.copy()
+    del payload[missing]
+    assert_openai_error(client.post("/v1/audio/speech", json=payload), param=missing)
     assert edge_requests == []
 
 
@@ -227,12 +239,15 @@ def test_openai_reports_edge_errors_and_allows_a_retry(
 def test_danmaku_and_openai_share_synthesized_audio(
     client: FlaskClient, edge_requests: list[tuple[str, str, str]]
 ) -> None:
-    text = "同一段文本，C++"
-    danmaku = client.get("/danmaku/tts", query_string={"text": text})
+    text = "弹幕：  欢迎来到 C++ 直播间！"
+    danmaku = client.get("/v1/audio/speech", query_string={"input": text})
     openai = client.post(
-        "/v1/audio/speech", json={**READ_ALOUD_REQUEST, "input": text, "speed": 1.2}
+        "/v1/audio/speech",
+        json={"model": "tts-1", "input": text},
+        headers=READ_ALOUD_HEADERS,
     )
 
     assert danmaku.status_code == openai.status_code == 200
     assert danmaku.data == openai.data == b"ID3test audio"
-    assert edge_requests == [(text, "zh-CN-XiaoxiaoNeural", "+20%")]
+    assert danmaku.mimetype == openai.mimetype == "audio/mpeg"
+    assert edge_requests == [(text, "zh-CN-XiaoxiaoNeural", "+0%")]
