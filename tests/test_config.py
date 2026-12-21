@@ -80,6 +80,11 @@ strict = true
     [
         'default = "不存在"',
         "rate = 1",
+        '[[sources]]\nname = "a"\nruleset = "未知"',
+        '[[sources]]\nname = "a"\nheaders = []',
+        '[[sources]]\nname = "a"\n[[sources]]\nname = "a"',
+        '[[sources]]\nname = "a"\nmethod = 1',
+        "sources = [1]",
         'voice = "晓晓"',
         "rulesets = [",
         '[rulesets."弹幕"]\nstrict = 1',

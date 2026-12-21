@@ -17,6 +17,7 @@ from speech.rules import (
     Replace,
     RuleSet,
 )
+from speech.sources import Source
 
 BUILTINS = {rule.name: rule for rule in (DEFAULT, DANMAKU)}
 
@@ -27,6 +28,7 @@ class Settings:
     rulesets: dict[str, RuleSet] = field(default_factory=BUILTINS.copy)
     voice: str = DEFAULT_VOICE
     rate: str = "+0%"
+    sources: tuple[Source, ...] = ()
 
     def prepare(
         self,
@@ -51,6 +53,25 @@ def _step(data: Any) -> Replace | CollapseWhitespace:
     raise ValueError(f"无效的预处理规则 {data!r}")
 
 
+def _source(item: dict[str, Any]) -> Source:
+    if not isinstance(item, dict):
+        raise TypeError("每个来源应为表。")
+    headers = item.pop("headers", {})
+    if not isinstance(headers, dict) or not all(
+        isinstance(v, str) for v in (*item.values(), *headers.values())
+    ):
+        raise ValueError("来源字段和请求头值应为字符串。")
+    if not item.get("name", "").strip() or item.get("method", "GET") not in (
+        "GET",
+        "POST",
+    ):
+        raise ValueError("来源名称不能为空，请求方式应为 GET 或 POST。")
+    keys = {key.lower() for key in headers}
+    if len(keys) != len(headers) or "x-voxrelay-source" in keys or "" in keys:
+        raise ValueError("附加请求头不能重名、留空或使用 X-VoxRelay-Source。")
+    return Source(**item, headers=tuple(headers.items()))
+
+
 def _read(data: dict[str, Any]) -> Settings:
     rulesets = BUILTINS.copy()
     tables = data.pop("rulesets", {})
@@ -71,7 +92,18 @@ def _read(data: dict[str, Any]) -> Settings:
                 raise ValueError(f"「{name}」的 steps 应为数组。")
             fields["steps"] = tuple(_step(item) for item in fields["steps"])
         rulesets[name] = replace(base, **fields)
-    settings = Settings(rulesets=rulesets, **data)
+    entries = data.pop("sources", [])
+    if not isinstance(entries, list):
+        raise TypeError("sources 应为数组。")
+    sources = tuple(_source(item) for item in entries)
+    if len({s.name for s in sources}) != len(sources):
+        raise ValueError("来源名称不能重复。")
+    for source in sources:
+        if source.ruleset is not None and source.ruleset not in rulesets:
+            raise ValueError(
+                f"来源「{source.name}」绑定的规则集「{source.ruleset}」不存在。"
+            )
+    settings = Settings(rulesets=rulesets, sources=sources, **data)
     if settings.default not in rulesets:
         raise ValueError(f"默认规则集「{settings.default}」不存在。")
     for rule in [
@@ -133,6 +165,8 @@ class ConfigStore:
                 _write_rules(
                     doc.setdefault("rulesets", tomlkit.table()), original, settings
                 )
+            if settings.sources != original.sources:
+                _write_sources(doc, settings.sources)
             content = doc.as_string().encode("utf8")
             validated = _read(tomlkit.parse(content).unwrap())
             if validated != settings:
@@ -147,6 +181,28 @@ class ConfigStore:
                     temp.unlink(missing_ok=True)
             self._last = validated
             self._content = content
+
+
+def _write_sources(doc: Any, sources: tuple[Source, ...]) -> None:
+    if not sources:
+        del doc["sources"]
+        return
+    existing = {table["name"]: table for table in doc.get("sources", [])}
+    tables = tomlkit.aot()
+    for source in sources:
+        table = existing.get(source.name, tomlkit.table())
+        for key in ("name", "ruleset", "method", "origin", "product", "headers"):
+            value = (
+                dict(source.headers) or None
+                if key == "headers"
+                else getattr(source, key)
+            )
+            if value is None:
+                table.pop(key, None)
+            elif value != table.get(key):
+                table[key] = value
+        tables.append(table)
+    doc["sources"] = tables
 
 
 def _write_rules(tables: Any, original: Settings, settings: Settings) -> None:

@@ -2,6 +2,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
 
 from speech.rules import DEFAULT_VOICE, EDGE_VOICE_NAME, PreprocessingError, RuleSet
+from speech.sources import match_source
 from speech.speech_synthesis import InvalidVoice, SynthesisError, synthesize
 
 openai_compat = Blueprint("openai_compat", __name__, url_prefix="/v1")
@@ -168,7 +169,9 @@ def create_speech() -> ResponseReturnValue:
 
     try:
         settings = current_app.config["CONFIG_STORE"].load()
-        ruleset: RuleSet = settings.rulesets[settings.default]
+        source = match_source(settings.sources, request.method, request.headers)
+        selected = source.ruleset if source else None
+        ruleset: RuleSet = settings.rulesets[selected or settings.default]
         text, voice, rate = settings.prepare(ruleset, text, voice, rate)
         if not text.strip() or text.strip() == "$TTSTEXT":
             return openai_error("预处理后没有可播报的文本。", param="input")
@@ -196,7 +199,11 @@ def create_speech() -> ResponseReturnValue:
         )
 
     client = (
-        request.headers.get("Origin") or request.user_agent.string or request.method
+        source.name
+        if source
+        else (
+            request.headers.get("Origin") or request.user_agent.string or request.method
+        )
     )
     current_app.logger.debug("%s %s", voice, rate)
     current_app.logger.info("%s [%s] %s", client, ruleset.name, text)

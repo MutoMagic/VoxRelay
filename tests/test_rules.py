@@ -7,13 +7,16 @@ from speech.rules import DANMAKU, Replace, RuleSet
 def test_ruleset_changes_speech_and_reuses_only_matching_audio(
     client: FlaskClient,
     edge_requests: list[tuple[str, str, str]],
-    use_ruleset,
+    tmp_path,
 ) -> None:
     original = "弹幕：  欢迎来到 C++ 直播间！"
     spoken = "旦幕 欢迎来到 C++ 直播间！"
     path = "/v1/audio/speech"
     assert client.get(path, query_string={"input": original}).status_code == 200
-    use_ruleset(DANMAKU)
+    (tmp_path / "voxrelay.toml").write_text(
+        '[[sources]]\nname = "直播间"\nmethod = "GET"\nruleset = "弹幕"',
+        encoding="utf8",
+    )
     for text in (original, "彈幕:\n欢迎来到 C++ 直播间！", spoken):
         response = client.get(path, query_string={"input": text})
         assert response.data == b"ID3test audio"
@@ -41,15 +44,25 @@ def test_request_overrides_each_ruleset_default_independently(
     client: FlaskClient,
     edge_requests: list[tuple[str, str, str]],
     use_ruleset,
+    tmp_path,
     ruleset: RuleSet,
     options: dict[str, object],
     voice: str,
     rate: str,
 ) -> None:
-    use_ruleset(ruleset)
-    response = client.post(
-        "/v1/audio/speech", json={"model": "tts-1", "input": "欢迎", **options}
-    )
+    if ruleset == DANMAKU:
+        (tmp_path / "voxrelay.toml").write_text(
+            '[[sources]]\nname = "直播间"\nmethod = "GET"\nruleset = "弹幕"',
+            encoding="utf8",
+        )
+        response = client.get(
+            "/v1/audio/speech", query_string={"input": "欢迎", **options}
+        )
+    else:
+        use_ruleset(ruleset)
+        response = client.post(
+            "/v1/audio/speech", json={"model": "tts-1", "input": "欢迎", **options}
+        )
     assert response.status_code == 200
     assert edge_requests == [("欢迎", voice, rate)]
 
