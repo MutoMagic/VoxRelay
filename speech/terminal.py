@@ -7,9 +7,9 @@ from flask import Flask
 from flask.logging import default_handler
 from rich.text import Text
 from textual.app import App, ComposeResult
-from textual.binding import BindingType
+from textual.binding import Binding, BindingType
 from textual.message import Message
-from textual.widgets import Input, RichLog
+from textual.widgets import Input, RichLog, Static
 
 from speech.config import ConfigStore
 from speech.editor import RuleEditor, RuleList, rule_summaries
@@ -37,9 +37,9 @@ class TerminalHandler(logging.Handler):
 COMMANDS = {
     "/help": "查看命令",
     "/status": "查看服务状态",
-    "/rules": "按名称查询规则集 /rules [关键词] · F4 编辑",
+    "/rules": "[关键词] 查询规则集 · /rules --edit 管理",
     "/try": "预览 /try [--play] <规则集> <文本> · 加 --play 试听",
-    "/sources": "[关键词] 查询来源 · F3 或 /sources --edit [关键词] 管理",
+    "/sources": "[关键词] 查询来源 · /sources --edit [关键词] 管理",
     "/quit": "退出 VoxRelay",
 }
 
@@ -102,8 +102,8 @@ class CommandLine(Input):
 
 class VoxRelay(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
-        ("f3", "sources", "来源"),
-        ("f4", "rules", "规则集"),
+        Binding("f3", "sources", "来源管理", key_display="F3", priority=True),
+        Binding("f4", "rules", "规则集管理", key_display="F4", priority=True),
     ]
 
     async def action_quit(self) -> None:
@@ -121,7 +121,7 @@ class VoxRelay(App[None]):
             self.push_screen(RuleList(self.api.config["CONFIG_STORE"]))
 
     AUTO_FOCUS = "CommandLine"
-    CSS = "RichLog { height: 1fr; } CommandLine { dock: bottom; }"
+    CSS = "RichLog { height: 1fr; } #shortcuts { height: 1; background: $panel; }"
 
     def __init__(self, api: Flask, *, debug: bool = False, color: bool = True) -> None:
         super().__init__()
@@ -134,6 +134,13 @@ class VoxRelay(App[None]):
         self.records = RichLog(wrap=True, min_width=1, max_lines=5000)
         yield self.records
         yield CommandLine(self.api.config["CONFIG_STORE"])
+        yield Static(
+            "  [@click=app.sources]F3 来源管理[/]    [@click=app.rules]F4 规则集管理[/]",
+            id="shortcuts",
+        )
+
+    def output(self, line: str) -> None:
+        self.records.write(Text(line.replace("\r", r"\r").replace("\n", r"\n")))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if not isinstance(event.input, CommandLine):
@@ -142,7 +149,10 @@ class VoxRelay(App[None]):
         if not command.startswith("/try "):
             command = command.rstrip()
         if not command:
+            event.input.value = ""
+            self.output("")
             return
+        self.output(f"> {command}")
         event.input.remember(command)
         if command == "/quit":
             self.exit()
@@ -153,19 +163,20 @@ class VoxRelay(App[None]):
             else:
                 rows_found = source_summaries(self.api, query)
                 for label, _, registered in rows_found:
-                    self.api.logger.info(
-                        "%s %s", "已登记" if registered else "最近", label
-                    )
+                    self.output(f"{'已登记' if registered else '最近'} {label}")
                 if not rows_found:
-                    self.api.logger.info("没有匹配的来源或最近见过的客户端")
+                    self.output("没有匹配的来源或最近见过的客户端")
         elif command == "/status":
-            self.api.logger.info("VoxRelay 正在运行")
+            self.output("VoxRelay 正在运行")
         elif command.split(maxsplit=1)[0] == "/rules":
+            if command.split() == ["/rules", "--edit"]:
+                self.action_rules()
+                return
             rows = rule_summaries(
                 self.api.config["CONFIG_STORE"].load(), command.removeprefix("/rules")
             )
             for row in rows.values() or ["没有匹配的规则集"]:
-                self.api.logger.info("%s", row)
+                self.output(row)
         elif command.split(maxsplit=1)[0] == "/try":
             settings = self.api.config["CONFIG_STORE"].load()
             args = command.removeprefix("/try").lstrip()
@@ -176,38 +187,38 @@ class VoxRelay(App[None]):
                 try:
                     name, end = json.JSONDecoder().raw_decode(args)
                 except ValueError:
-                    self.api.logger.warning("规则集名称的双引号或转义不正确。")
+                    self.output("规则集名称的双引号或转义不正确。")
                     return
                 rest = args[end:]
                 text = rest[1:] if rest.startswith(" ") else ""
             else:
                 name, _, text = args.partition(" ")
             if not text:
-                self.api.logger.warning("用法 /try [--play] <规则集> <文本>")
+                self.output("用法 /try [--play] <规则集> <文本>")
                 return
             if name not in settings.rulesets:
-                self.api.logger.warning("找不到规则集「%s」。", name)
+                self.output(f"找不到规则集「{name}」。")
                 return
             try:
                 result = preview(settings, settings.rulesets[name], text)
             except ValueError as exc:
-                self.api.logger.warning("%s", exc)
+                self.output(str(exc))
                 return
             for line in result.lines:
-                self.api.logger.info("%s", line)
+                self.output(line)
             if play:
                 self.run_worker(lambda: self.play_preview(result), thread=True)
         elif command == "/help":
             for name, description in COMMANDS.items():
-                self.api.logger.info("%s  %s", name, description)
+                self.output(f"{name}  {description}")
         else:
-            self.api.logger.warning("未知命令，请输入 /help 查看命令。")
+            self.output("未知命令，请输入 /help 查看命令。")
 
     def play_preview(self, result: Preview) -> None:
         try:
             result.play()
         except (OSError, ValueError, RuntimeError) as exc:
-            self.api.logger.error("试听失败，%s", exc)
+            self.call_from_thread(self.output, f"试听失败，{exc}")
 
     def on_mount(self) -> None:
         logger = self.api.logger

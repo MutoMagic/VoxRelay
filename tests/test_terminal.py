@@ -2,6 +2,7 @@ import asyncio
 import re
 
 from flask.testing import FlaskClient
+from terminal_helpers import visible
 from textual.widgets import RichLog
 
 from app import app
@@ -123,5 +124,66 @@ def test_terminal_completes_and_recalls_only_voxrelay_commands() -> None:
             output = visible_log(terminal)
             assert output.count("VoxRelay 正在运行") == 2
             assert "未知命令" in output
+
+    asyncio.run(run())
+
+
+def test_management_keys_after_help(client: FlaskClient) -> None:
+
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press(*"/help", "enter")
+            for key, title in [("f3", "最近见过的客户端"), ("f4", "规则集 · Tab")]:
+                await pilot.press(key)
+                await pilot.pause()
+                assert title in visible(terminal)
+                await pilot.press("escape")
+            assert "INFO" not in visible_log(terminal)
+            assert "F3" not in visible_log(terminal)
+            assert "F4" not in visible_log(terminal)
+
+    asyncio.run(run())
+
+
+def test_blank_lines_and_command_echo() -> None:
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press(
+                *"/status", "enter", "enter", "space", "enter", "up", "enter"
+            )
+            await pilot.pause()
+            assert visible_log(terminal).splitlines()[:6] == [
+                "> /status",
+                "VoxRelay 正在运行",
+                "",
+                "",
+                "> /status",
+                "VoxRelay 正在运行",
+            ]
+
+    asyncio.run(run())
+
+
+def test_management_without_function_keys(client: FlaskClient) -> None:
+
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            assert "F3" in visible(terminal) and "F4" in visible(terminal)
+            for command, title in [
+                ("/rules --edit", "规则集 · Tab"),
+                ("/sources --edit", "最近见过的客户端"),
+            ]:
+                await pilot.press(*command, "enter")
+                await pilot.pause()
+                assert title in visible(terminal)
+                await pilot.press("escape")
+            for column, title in [(3, "最近见过的客户端"), (18, "规则集 · Tab")]:
+                await pilot.click("#shortcuts", offset=(column, 0))
+                await pilot.pause()
+                assert title in visible(terminal)
+                await pilot.press("escape")
 
     asyncio.run(run())

@@ -165,7 +165,7 @@ def test_query_names_and_add_custom_header(client, edge_requests, caplog):
             assert "客户端 1" in output
             assert "浏览器扩展 12345678" in output
             assert "Reader " in output and "Reader/2.3" not in output
-            assert "INFO" in output
+            assert "INFO" not in output
             await pilot.press(*"/sources --edit reader", "enter", "enter")
             await pilot.press(
                 *(["tab"] * 6), *'{ X-Device = "A" }', "ctrl+s", "escape", "escape"
