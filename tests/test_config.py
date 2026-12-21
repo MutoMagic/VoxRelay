@@ -129,3 +129,14 @@ def test_save_rules_and_clear_builtin_rate(tmp_path: Path) -> None:
     assert "voice" not in path.read_text(encoding="utf8")
     store.save(initial)
     assert ConfigStore(path).load() == initial
+
+
+def test_builtin_can_be_removed_after_switching_default(tmp_path: Path) -> None:
+    path = tmp_path / "voxrelay.toml"
+    store = ConfigStore(path)
+    settings = store.load()
+    new = replace(
+        settings, default="弹幕", rulesets={"弹幕": settings.rulesets["弹幕"]}
+    )
+    store.save(new)
+    assert ConfigStore(path).load() == new

@@ -59,6 +59,9 @@ def _read(data: dict[str, Any]) -> Settings:
     for name, fields in tables.items():
         if not name.strip() or not isinstance(fields, dict) or "name" in fields:
             raise ValueError(f"规则集「{name}」格式不正确。")
+        if name in BUILTINS and fields.get("removed") is True and len(fields) == 1:
+            del rulesets[name]
+            continue
         base = BUILTINS.get(name, RuleSet(name))
         for key in ("voice", "rate"):
             if fields.get(key) == "":
@@ -117,7 +120,6 @@ class ConfigStore:
             return replace(self._last, rulesets=self._last.rulesets.copy())
 
     def save(self, settings: Settings) -> None:
-
         with self._lock:
             doc = tomlkit.parse(self._read_bytes().decode("utf-8-sig"))
             original = _read(doc.unwrap())
@@ -149,13 +151,18 @@ class ConfigStore:
 
 def _write_rules(tables: Any, original: Settings, settings: Settings) -> None:
     for name in original.rulesets.keys() - settings.rulesets.keys():
-        del tables[name]
+        if name in BUILTINS:
+            tables[name] = {"removed": True}
+        else:
+            del tables[name]
     for name, rule in settings.rulesets.items():
         previous = original.rulesets.get(name)
         if rule == previous:
             continue
         fields = tables.setdefault(name, tomlkit.table())
-        base = previous or RuleSet(name)
+        if "removed" in fields:
+            del fields["removed"]
+        base = previous or BUILTINS.get(name, RuleSet(name))
         for key in ("voice", "rate", "strict"):
             value = getattr(rule, key)
             if value != getattr(base, key):
