@@ -3,12 +3,12 @@ import re
 from flask import Blueprint, Response, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
 
+from speech.rules import DEFAULT_VOICE, PreprocessingError, RuleSet
 from speech.speech_synthesis import InvalidVoice, SynthesisError, synthesize
 
 openai_compat = Blueprint("openai_compat", __name__, url_prefix="/v1")
 
 SPEECH_MODEL = "tts-1"
-DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
 EDGE_VOICE_NAME = re.compile(
     r"[a-z]{2,}-[A-Z]{2,}-.+Neural|Microsoft Server Speech Text to Speech Voice \(.+,.+\)"
 )
@@ -113,24 +113,26 @@ def create_speech() -> ResponseReturnValue:
     except UnicodeEncodeError:
         return openai_error("输入必须是有效的 Unicode 文本。", param="input")
 
-    voice = payload.get("voice", DEFAULT_VOICE)
-    if isinstance(voice, dict):
-        return openai_error(
-            "当前服务不支持自定义音色对象，请使用 Edge 音色名称。",
-            param="voice",
-            code="unsupported_value",
-        )
-    if not isinstance(voice, str) or not voice.strip():
-        return openai_error(
-            f"请指定 Edge 音色，例如 '{DEFAULT_VOICE}'。", param="voice"
-        )
-    voice = voice.strip()
-    if EDGE_VOICE_NAME.fullmatch(voice) is None:
-        return openai_error(
-            f"请指定完整的 Edge 音色名，例如 '{DEFAULT_VOICE}'。",
-            param="voice",
-            code="unsupported_value",
-        )
+    voice: str | None = None
+    if "voice" in payload:
+        raw_voice = payload["voice"]
+        if isinstance(raw_voice, dict):
+            return openai_error(
+                "当前服务不支持自定义音色对象，请使用 Edge 音色名称。",
+                param="voice",
+                code="unsupported_value",
+            )
+        if not isinstance(raw_voice, str) or not raw_voice.strip():
+            return openai_error(
+                f"请指定 Edge 音色，例如 '{DEFAULT_VOICE}'。", param="voice"
+            )
+        voice = raw_voice.strip()
+        if EDGE_VOICE_NAME.fullmatch(voice) is None:
+            return openai_error(
+                f"请指定完整的 Edge 音色名，例如 '{DEFAULT_VOICE}'。",
+                param="voice",
+                code="unsupported_value",
+            )
 
     if payload.get("response_format", "mp3") != "mp3":
         return openai_error(
@@ -145,17 +147,27 @@ def create_speech() -> ResponseReturnValue:
             code="unsupported_value",
         )
 
-    speed = payload.get("speed", 1.0)
-    if (
-        isinstance(speed, bool)
-        or not isinstance(speed, (int, float))
-        or not 0.25 <= speed <= 4.0
-    ):
-        return openai_error("语速必须是 0.25 至 4.0 范围内的数值。", param="speed")
-    rate = f"{round((speed - 1) * 100):+d}%"
+    rate = None
+    if "speed" in payload:
+        speed = payload["speed"]
+        if (
+            isinstance(speed, bool)
+            or not isinstance(speed, (int, float))
+            or not 0.25 <= speed <= 4.0
+        ):
+            return openai_error("语速必须是 0.25 至 4.0 范围内的数值。", param="speed")
+        rate = f"{round((speed - 1) * 100):+d}%"
 
     try:
+        ruleset: RuleSet = current_app.config["RULESET"]
+        text, voice, rate = ruleset.prepare(text, voice, rate)
+        if not text.strip() or text.strip() == "$TTSTEXT":
+            return openai_error("预处理后没有可播报的文本。", param="input")
         audio = synthesize(text, voice, rate)
+    except PreprocessingError as exc:
+        return openai_error(
+            str(exc), status=500, error_type="server_error", code="preprocessing_failed"
+        )
     except InvalidVoice:
         return openai_error(
             f"当前服务不支持此音色，请使用 Edge 音色，例如 '{DEFAULT_VOICE}'。",
