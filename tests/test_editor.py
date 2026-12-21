@@ -58,6 +58,7 @@ def test_draft_and_save_in_place(client: FlaskClient, edge_requests: list) -> No
             await asyncio.to_thread(speak)
             assert edge_requests[-1][1:] == ("zh-CN-YunxiNeural", "+30%")
             await pilot.press("escape")
+            await pilot.pause()
             assert "直播 · 0 步 · +30% · 当前默认" in visible(terminal)
 
     asyncio.run(run())
