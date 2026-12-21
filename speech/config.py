@@ -1,0 +1,176 @@
+import logging
+import re
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
+from typing import Any
+
+import tomlkit
+
+from speech.rules import (
+    DANMAKU,
+    DEFAULT,
+    DEFAULT_VOICE,
+    EDGE_VOICE_NAME,
+    CollapseWhitespace,
+    Replace,
+    RuleSet,
+)
+
+BUILTINS = {rule.name: rule for rule in (DEFAULT, DANMAKU)}
+
+
+@dataclass(frozen=True)
+class Settings:
+    default: str = DEFAULT.name
+    rulesets: dict[str, RuleSet] = field(default_factory=BUILTINS.copy)
+    voice: str = DEFAULT_VOICE
+    rate: str = "+0%"
+
+    def prepare(
+        self,
+        ruleset: RuleSet,
+        text: str,
+        voice: str | None = None,
+        rate: str | None = None,
+    ) -> tuple[str, str, str]:
+        return ruleset.prepare(
+            text,
+            voice or ruleset.voice or self.voice,
+            rate or ruleset.rate or self.rate,
+        )
+
+
+def _step(data: Any) -> Replace | CollapseWhitespace:
+    match data:
+        case {"collapse": True} if len(data) == 1:
+            return CollapseWhitespace()
+        case {"old": str(old), "new": str(new)} if len(data) == 2:
+            return Replace(old, new)
+    raise ValueError(f"无效的预处理规则 {data!r}")
+
+
+def _read(data: dict[str, Any]) -> Settings:
+    rulesets = BUILTINS.copy()
+    tables = data.pop("rulesets", {})
+    if not isinstance(tables, dict):
+        raise TypeError("rulesets 应为表。")
+    for name, fields in tables.items():
+        if not name.strip() or not isinstance(fields, dict) or "name" in fields:
+            raise ValueError(f"规则集「{name}」格式不正确。")
+        base = BUILTINS.get(name, RuleSet(name))
+        for key in ("voice", "rate"):
+            if fields.get(key) == "":
+                fields[key] = None
+        if "steps" in fields:
+            if not isinstance(fields["steps"], list):
+                raise ValueError(f"「{name}」的 steps 应为数组。")
+            fields["steps"] = tuple(_step(item) for item in fields["steps"])
+        rulesets[name] = replace(base, **fields)
+    settings = Settings(rulesets=rulesets, **data)
+    if settings.default not in rulesets:
+        raise ValueError(f"默认规则集「{settings.default}」不存在。")
+    for rule in [
+        RuleSet("全局", voice=settings.voice, rate=settings.rate),
+        *rulesets.values(),
+    ]:
+        if rule.voice is not None and not EDGE_VOICE_NAME.fullmatch(rule.voice):
+            raise ValueError(f"「{rule.name}」需使用完整的 Edge 音色名。")
+        if rule.rate is not None and not re.fullmatch(r"[+-][0-9]+%", rule.rate):
+            raise ValueError(f"「{rule.name}」的语速需为带正负号的百分比。")
+        if not isinstance(rule.strict, bool):
+            raise TypeError(f"「{rule.name}」的 strict 应为布尔值。")
+    return settings
+
+
+class ConfigStore:
+    def __init__(self, path: Path, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.path = path
+        self._lock = Lock()
+        self._last = Settings()
+        self._content = b""
+
+    def _read_bytes(self) -> bytes:
+        try:
+            return self.path.read_bytes()
+        except FileNotFoundError:
+            return b""
+
+    def load(self) -> Settings:
+        with self._lock:
+            try:
+                content = self._read_bytes()
+                if content != self._content:
+                    self._last = _read(
+                        tomlkit.parse(content.decode("utf-8-sig")).unwrap()
+                    )
+                    self._content = content
+            except (
+                ValueError,
+                TypeError,
+                OSError,
+                tomlkit.exceptions.TOMLKitError,
+            ) as exc:
+                self.logger.error("读取 %s 失败，沿用上次有效配置。%s", self.path, exc)
+            return replace(self._last, rulesets=self._last.rulesets.copy())
+
+    def save(self, settings: Settings) -> None:
+
+        with self._lock:
+            doc = tomlkit.parse(self._read_bytes().decode("utf-8-sig"))
+            original = _read(doc.unwrap())
+            if original == settings:
+                return
+            for key in ("default", "voice", "rate"):
+                value = getattr(settings, key)
+                if value != getattr(original, key):
+                    doc[key] = value
+            if settings.rulesets != original.rulesets:
+                _write_rules(
+                    doc.setdefault("rulesets", tomlkit.table()), original, settings
+                )
+            content = doc.as_string().encode("utf8")
+            validated = _read(tomlkit.parse(content).unwrap())
+            if validated != settings:
+                raise ValueError("保存的配置与当前设置不一致。")
+            with NamedTemporaryFile(dir=self.path.parent, delete=False) as file:
+                temp = Path(file.name)
+                try:
+                    file.write(content)
+                    file.close()
+                    temp.replace(self.path)
+                finally:
+                    temp.unlink(missing_ok=True)
+            self._last = validated
+            self._content = content
+
+
+def _write_rules(tables: Any, original: Settings, settings: Settings) -> None:
+    for name in original.rulesets.keys() - settings.rulesets.keys():
+        del tables[name]
+    for name, rule in settings.rulesets.items():
+        previous = original.rulesets.get(name)
+        if rule == previous:
+            continue
+        fields = tables.setdefault(name, tomlkit.table())
+        base = previous or RuleSet(name)
+        for key in ("voice", "rate", "strict"):
+            value = getattr(rule, key)
+            if value != getattr(base, key):
+                fields[key] = "" if value is None else value
+        if rule.steps != base.steps:
+            steps = fields.setdefault("steps", tomlkit.array())
+            for i, step in enumerate(rule.steps):
+                item = tomlkit.inline_table()
+                if isinstance(step, Replace):
+                    item.update(old=step.old, new=step.new)
+                else:
+                    item["collapse"] = True
+                if i >= len(steps):
+                    steps.append(item)
+                elif steps[i] != item:
+                    steps[i] = item
+            while len(steps) > len(rule.steps):
+                steps.pop()

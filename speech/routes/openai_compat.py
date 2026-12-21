@@ -1,17 +1,12 @@
-import re
-
 from flask import Blueprint, Response, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
 
-from speech.rules import DEFAULT_VOICE, PreprocessingError, RuleSet
+from speech.rules import DEFAULT_VOICE, EDGE_VOICE_NAME, PreprocessingError, RuleSet
 from speech.speech_synthesis import InvalidVoice, SynthesisError, synthesize
 
 openai_compat = Blueprint("openai_compat", __name__, url_prefix="/v1")
 
 SPEECH_MODEL = "tts-1"
-EDGE_VOICE_NAME = re.compile(
-    r"[a-z]{2,}-[A-Z]{2,}-.+Neural|Microsoft Server Speech Text to Speech Voice \(.+,.+\)"
-)
 SPEECH_REQUEST_FIELDS = {
     "model",
     "input",
@@ -159,8 +154,9 @@ def create_speech() -> ResponseReturnValue:
         rate = f"{round((speed - 1) * 100):+d}%"
 
     try:
-        ruleset: RuleSet = current_app.config["RULESET"]
-        text, voice, rate = ruleset.prepare(text, voice, rate)
+        settings = current_app.config["CONFIG_STORE"].load()
+        ruleset: RuleSet = settings.rulesets[settings.default]
+        text, voice, rate = settings.prepare(ruleset, text, voice, rate)
         if not text.strip() or text.strip() == "$TTSTEXT":
             return openai_error("预处理后没有可播报的文本。", param="input")
         audio = synthesize(text, voice, rate)

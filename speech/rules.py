@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 
@@ -5,6 +6,9 @@ class PreprocessingError(ValueError):
     pass
 
 
+EDGE_VOICE_NAME = re.compile(
+    r"[a-z]{2,}-[A-Z]{2,}-.+Neural|Microsoft Server Speech Text to Speech Voice \(.+,.+\)"
+)
 DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
 
 
