@@ -14,6 +14,7 @@ from textual.widgets import Input, RichLog
 from speech.config import ConfigStore
 from speech.editor import RuleEditor, RuleList, rule_summaries
 from speech.preview import Preview, preview
+from speech.source_screen import SourceEditor, SourceScreen, source_summaries
 
 LOG_COLORS = {"DEBUG": "cyan", "INFO": "green", "WARN": "yellow", "ERROR": "red"}
 
@@ -38,6 +39,7 @@ COMMANDS = {
     "/status": "查看服务状态",
     "/rules": "按名称查询规则集 /rules [关键词] · F4 编辑",
     "/try": "预览 /try [--play] <规则集> <文本> · 加 --play 试听",
+    "/sources": "[关键词] 查询来源 · F3 或 /sources --edit [关键词] 管理",
     "/quit": "退出 VoxRelay",
 }
 
@@ -91,19 +93,28 @@ class CommandLine(Input):
                         else name
                     )
                     matches.append(prefix + token + " ")
-        if len(matches) == 1:
+            if len(matches) != 1:
+                return
+        if matches:
             self.value = matches[0]
             self.cursor_position = len(self.value)
 
 
 class VoxRelay(App[None]):
-    BINDINGS: ClassVar[list[BindingType]] = [("f4", "rules", "规则集")]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("f3", "sources", "来源"),
+        ("f4", "rules", "规则集"),
+    ]
 
     async def action_quit(self) -> None:
-        if isinstance(self.screen, RuleEditor):
+        if isinstance(self.screen, (RuleEditor, SourceEditor)):
             self.screen.action_leave(quit_app=True)
         elif not self.screen.is_modal:
             await super().action_quit()
+
+    def action_sources(self, keyword: str = "") -> None:
+        if self.screen is self.screen_stack[0]:
+            self.push_screen(SourceScreen(self.api, keyword))
 
     def action_rules(self) -> None:
         if self.screen is self.screen_stack[0]:
@@ -135,6 +146,18 @@ class VoxRelay(App[None]):
         event.input.remember(command)
         if command == "/quit":
             self.exit()
+        elif command.split()[0] == "/sources":
+            query = command.removeprefix("/sources").strip()
+            if query.split(maxsplit=1)[:1] == ["--edit"]:
+                self.action_sources(query.removeprefix("--edit").strip())
+            else:
+                rows_found = source_summaries(self.api, query)
+                for label, _, registered in rows_found:
+                    self.api.logger.info(
+                        "%s %s", "已登记" if registered else "最近", label
+                    )
+                if not rows_found:
+                    self.api.logger.info("没有匹配的来源或最近见过的客户端")
         elif command == "/status":
             self.api.logger.info("VoxRelay 正在运行")
         elif command.split(maxsplit=1)[0] == "/rules":

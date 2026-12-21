@@ -2,7 +2,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
 
 from speech.rules import DEFAULT_VOICE, EDGE_VOICE_NAME, PreprocessingError, RuleSet
-from speech.sources import match_source
+from speech.sources import READ_ALOUD_ORIGIN, match_source
 from speech.speech_synthesis import InvalidVoice, SynthesisError, synthesize
 
 openai_compat = Blueprint("openai_compat", __name__, url_prefix="/v1")
@@ -17,7 +17,6 @@ SPEECH_REQUEST_FIELDS = {
     "stream_format",
     "instructions",
 }
-READ_ALOUD_ORIGIN = "chrome-extension://hdhinadidafjejdhmfkjgnolgimiaplp"
 
 
 @openai_compat.before_request
@@ -169,7 +168,12 @@ def create_speech() -> ResponseReturnValue:
 
     try:
         settings = current_app.config["CONFIG_STORE"].load()
-        source = match_source(settings.sources, request.method, request.headers)
+        identifier = current_app.extensions["recent_clients"].record(
+            request.method, request.headers
+        )
+        source = match_source(
+            settings.sources, request.method, request.headers, current_app.logger
+        )
         selected = source.ruleset if source else None
         ruleset: RuleSet = settings.rulesets[selected or settings.default]
         text, voice, rate = settings.prepare(ruleset, text, voice, rate)
@@ -198,13 +202,7 @@ def create_speech() -> ResponseReturnValue:
             "微软 Edge 未能生成音频。", status=502, error_type="server_error"
         )
 
-    client = (
-        source.name
-        if source
-        else (
-            request.headers.get("Origin") or request.user_agent.string or request.method
-        )
-    )
+    client = source.name if source else identifier
     current_app.logger.debug("%s %s", voice, rate)
     current_app.logger.info("%s [%s] %s", client, ruleset.name, text)
     return Response(audio, mimetype="audio/mpeg")
