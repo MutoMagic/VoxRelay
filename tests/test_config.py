@@ -145,3 +145,18 @@ def test_builtin_can_be_removed_after_switching_default(tmp_path: Path) -> None:
     )
     store.save(new)
     assert ConfigStore(path).load() == new
+
+
+def test_unknown_step_cannot_be_saved_as_collapse(tmp_path: Path) -> None:
+    from typing import cast
+
+    from speech.rules import Step
+
+    path = tmp_path / "voxrelay.toml"
+    store = ConfigStore(path)
+    settings = store.load()
+    rule = settings.rulesets[settings.default]
+    settings.rulesets[rule.name] = replace(rule, steps=(cast(Step, object()),))
+    with pytest.raises(TypeError, match="未知预处理规则"):
+        store.save(settings)
+    assert not path.exists()

@@ -1,15 +1,10 @@
 import asyncio
-from xml.etree import ElementTree
 
 from flask.testing import FlaskClient
+from terminal_helpers import visible
 
 from app import app
 from speech.terminal import VoxRelay
-
-
-def visible(terminal: VoxRelay) -> str:
-    svg = ElementTree.fromstring(terminal.export_screenshot())
-    return "".join(svg.itertext()).replace("\xa0", " ")
 
 
 def test_recent_clients_are_bounded_and_filterable(client: FlaskClient, edge_requests):
@@ -184,3 +179,37 @@ def test_query_names_and_add_custom_header(client, edge_requests, caplog):
             headers={"User-Agent": "Reader/3.0", "X-Device": device},
         )
         assert expected + " [默认]" in caplog.text
+
+
+def test_rename_preserves_source_table(client, tmp_path):
+    path = tmp_path / "voxrelay.toml"
+    original = '[[sources]]\nmethod = "GET" # keep\n# origin = "https://example.org"\nname = "old" # label\n'
+    path.write_text(original, encoding="utf8")
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press("f3", "enter", "home", "ctrl+k", *"new", "ctrl+s")
+            assert path.read_text("utf8") == original.replace("old", "new")
+
+    asyncio.run(run())
+
+
+def test_unregister_checks_unsaved_changes(client, tmp_path):
+    path = tmp_path / "voxrelay.toml"
+    original = '[[sources]]\nname = "old"\n'
+    path.write_text(original, encoding="utf8")
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press("f3", "enter", "home", "ctrl+k", "f9")
+            assert "放弃修改" in visible(terminal)
+            await pilot.press("enter")
+            assert path.read_text("utf8") == original
+            await pilot.press("f9", "down", "down", "enter")
+            assert path.read_text("utf8") == original
+            await pilot.press(*"new", "f9", "down", "down", "enter")
+            assert "sources" not in path.read_text("utf8")
+
+    asyncio.run(run())

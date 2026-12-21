@@ -1,15 +1,10 @@
 import asyncio
 
 from flask.testing import FlaskClient
+from terminal_helpers import visible
 
 from app import app
 from speech.terminal import VoxRelay
-
-
-def visible(terminal: VoxRelay) -> str:
-    return "\n".join(
-        strip.text for strip in terminal.screen._compositor.render_strips()
-    )
 
 
 def test_list_and_command_share_filter(client: FlaskClient) -> None:
@@ -116,5 +111,25 @@ def test_quit_guards_edits_after_save(client: FlaskClient) -> None:
             assert "放弃修改" in visible(terminal)
             await pilot.press("escape", "escape", "down", "enter")
             assert "默认 · 0 步" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_save_guard_external_rule_and_default_changes(client, tmp_path):
+    path = tmp_path / "voxrelay.toml"
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press("f4", "enter")
+            for external in ('default = "弹幕"', '[rulesets."默认"]\nstrict = true'):
+                path.write_text(external, encoding="utf8")
+                await pilot.press("ctrl+s")
+                assert path.read_text("utf8") == external
+                assert "重新打开" in visible(terminal)
+            path.write_text('rate = "+10%"', encoding="utf8")
+            await pilot.press("f6", "ctrl+s")
+            assert 'rate = "+10%"' in path.read_text("utf8")
+            assert "已保存" in visible(terminal)
 
     asyncio.run(run())

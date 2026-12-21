@@ -3,16 +3,10 @@ from pathlib import Path
 
 import pytest
 from flask.testing import FlaskClient
+from terminal_helpers import visible
 
 from app import app
 from speech.terminal import VoxRelay
-
-
-def visible(terminal: VoxRelay) -> str:
-    return "\n".join(
-        strip.text for strip in terminal.screen._compositor.render_strips()
-    )
-
 
 CHAIN = """
 default = "弹幕"

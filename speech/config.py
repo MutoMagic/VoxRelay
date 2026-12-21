@@ -216,7 +216,9 @@ class ConfigStore:
                 self.logger.error("读取 %s 失败，沿用上次有效配置。%s", self.path, exc)
             return replace(self._last, rulesets=self._last.rulesets.copy())
 
-    def save(self, settings: Settings) -> None:
+    def save(
+        self, settings: Settings, *, source_rename: tuple[str, str] | None = None
+    ) -> None:
         with self._lock:
             doc = tomlkit.parse(self._read_bytes().decode("utf-8-sig"))
             original = _read(doc.unwrap())
@@ -231,7 +233,7 @@ class ConfigStore:
                     doc.setdefault("rulesets", tomlkit.table()), original, settings
                 )
             if settings.sources != original.sources:
-                _write_sources(doc, settings.sources)
+                _write_sources(doc, settings.sources, source_rename)
             content = doc.as_string().encode("utf8")
             validated = _read(tomlkit.parse(content).unwrap())
             if validated != settings:
@@ -248,11 +250,18 @@ class ConfigStore:
             self._content = content
 
 
-def _write_sources(doc: Any, sources: tuple[Source, ...]) -> None:
+def _write_sources(
+    doc: Any, sources: tuple[Source, ...], rename: tuple[str, str] | None
+) -> None:
     if not sources:
         del doc["sources"]
         return
     existing = {table["name"]: table for table in doc.get("sources", [])}
+    if rename:
+        old, new = rename
+        if new in existing or old not in existing:
+            raise ValueError("来源名称已存在或原来源已删除。")
+        existing[new] = existing.pop(old)
     tables = tomlkit.aot()
     for source in sources:
         table = existing.get(source.name, tomlkit.table())
@@ -296,8 +305,10 @@ def _write_rules(tables: Any, original: Settings, settings: Settings) -> None:
                     item["ref"] = step.target
                 elif isinstance(step, Replace):
                     item.update(old=step.old, new=step.new)
-                else:
+                elif isinstance(step, CollapseWhitespace):
                     item["collapse"] = True
+                else:
+                    raise TypeError(f"未知预处理规则 {type(step).__name__}")
                 if i >= len(steps):
                     steps.append(item)
                 elif steps[i] != item:

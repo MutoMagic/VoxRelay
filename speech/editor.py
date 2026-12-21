@@ -121,7 +121,7 @@ class RuleList(Screen[None]):
                 self.app.push_screen(SourceEditor(self.store, choice))
             elif isinstance(choice, tuple):
                 rule, step = choice
-                self.app.push_screen(RuleEditor(self.store, rule, step))
+                self.app.push_screen(RuleEditor(self.store, settings, rule, step))
             elif choice == "delete":
                 if self.store.load() != settings:
                     self.notify("配置已变更，请重新检查后再删除。")
@@ -145,14 +145,14 @@ class RuleList(Screen[None]):
             self.notify("请输入尚未使用的规则集名称。")
             self.query_input.focus()
             return
-        self.app.push_screen(RuleEditor(self.store, RuleSet(name)))
+        self.app.push_screen(RuleEditor(self.store, self.settings, RuleSet(name)))
 
     def on_input_submitted(self) -> None:
         self.options.action_select()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         rule = self.settings.rulesets[self.names[event.option_index]]
-        self.app.push_screen(RuleEditor(self.store, rule))
+        self.app.push_screen(RuleEditor(self.store, self.settings, rule))
 
 
 VOICES = {
@@ -212,7 +212,9 @@ def step_label(step: Step) -> str:
         return f"引用「{step.target}」"
     if isinstance(step, Replace):
         return f"字面替换 {step.old!r} → {step.new!r}"
-    return "合并空白（例如 A   B → A B）"
+    if isinstance(step, CollapseWhitespace):
+        return "合并空白（例如 A   B → A B）"
+    raise TypeError(f"未知预处理规则 {type(step).__name__}")
 
 
 class ImportMode(ModalScreen[str]):
@@ -401,7 +403,11 @@ class RuleEditor(Screen[None]):
     """
 
     def __init__(
-        self, store: ConfigStore, rule: RuleSet, focus_step: int | None = None
+        self,
+        store: ConfigStore,
+        settings: Settings,
+        rule: RuleSet,
+        focus_step: int | None = None,
     ):
         super().__init__()
         self.store = store
@@ -409,7 +415,7 @@ class RuleEditor(Screen[None]):
         self.steps = list(rule.steps)
         self.focus_step = focus_step
         self.sample = ""
-        settings = store.load()
+        self.saved_default = settings.default
         self.saved = settings.rulesets.get(rule.name)
         self.is_default = settings.default == rule.name
 
@@ -481,6 +487,12 @@ class RuleEditor(Screen[None]):
     def action_save(self) -> bool:
         rule = self.current_rule()
         settings = self.store.load()
+        if settings.rulesets.get(rule.name) != self.saved or (
+            (self.default_box.value or settings.default == rule.name)
+            and settings.default != self.saved_default
+        ):
+            self.status.update("规则集或默认选择已更改，请重新打开编辑器。")
+            return False
         settings.rulesets[rule.name] = rule
         if self.default_box.value:
             settings = replace(settings, default=rule.name)
@@ -490,6 +502,7 @@ class RuleEditor(Screen[None]):
             self.status.update(f"保存失败，{exc}")
             return False
         self.saved = rule
+        self.saved_default = settings.default
         self.is_default = self.default_box.value
         self.default_box.disabled = self.is_default
         self.status.update("已保存")

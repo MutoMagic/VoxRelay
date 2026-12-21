@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 from flask.testing import FlaskClient
+from terminal_helpers import visible
 from textual.events import Paste
 
 from app import app
@@ -10,12 +11,6 @@ from speech.terminal import VoxRelay
 
 TEXT = "弹幕：  欢迎来到 C++ 直播间！"
 FINAL = "旦幕 欢迎来到 C++ 直播间！"
-
-
-def visible(terminal: VoxRelay) -> str:
-    return "\n".join(
-        strip.text for strip in terminal.screen._compositor.render_strips()
-    )
 
 
 def test_try_traces_saved_steps_silently(

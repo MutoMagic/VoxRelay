@@ -186,13 +186,16 @@ class SourceEditor(Screen[None]):
             entries = list(current.sources)
             if self.original:
                 entries.remove(self.original)
+            rename = None
             if not remove:
                 item, position = self.draft()
                 if not 1 <= position <= len(entries) + 1:
                     raise ValueError(f"顺序应在 1 到 {len(entries) + 1} 之间。")
+                if self.original and self.original.name != item.name:
+                    rename = (self.original.name, item.name)
                 entries.insert(position - 1, item)
             updated = replace(current, sources=tuple(entries))
-            self.store.save(updated)
+            self.store.save(updated, source_rename=rename)
         except (ValueError, TypeError, OSError, tomlkit.exceptions.TOMLKitError) as exc:
             self.notify(str(exc), severity="error")
             return False
@@ -207,12 +210,14 @@ class SourceEditor(Screen[None]):
             self.notify("已保存")
 
     def action_unregister(self) -> None:
-        if self.original and self.persist(remove=True):
-            self.dismiss()
+        if self.original:
+            self.action_leave(unregister=True)
 
-    def action_leave(self, quit_app: bool = False) -> None:
+    def action_leave(self, quit_app: bool = False, *, unregister: bool = False) -> None:
         def leave(choice: str | None) -> None:
             if choice == "discard" or (choice == "save" and self.persist()):
+                if unregister and not self.persist(remove=True):
+                    return
                 if quit_app:
                     self.app.exit()
                 else:
