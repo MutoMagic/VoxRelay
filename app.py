@@ -4,13 +4,11 @@ from typing import cast
 from flask import Flask
 from flask.json.provider import DefaultJSONProvider
 
-from speech.routes.danmaku_api import danmaku_api
 from speech.routes.openai_compat import openai_compat
 
 app = Flask(__name__)
 cast(DefaultJSONProvider, app.json).ensure_ascii = False
 app.logger.setLevel(logging.INFO)
-app.register_blueprint(danmaku_api)
 app.register_blueprint(openai_compat)
 
 
