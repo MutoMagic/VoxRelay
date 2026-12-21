@@ -10,6 +10,8 @@ from textual.binding import BindingType
 from textual.message import Message
 from textual.widgets import Input, RichLog
 
+from speech.editor import RuleEditor, RuleList, rule_summaries
+
 LOG_COLORS = {"DEBUG": "cyan", "INFO": "green", "WARN": "yellow", "ERROR": "red"}
 
 
@@ -31,6 +33,7 @@ class TerminalHandler(logging.Handler):
 COMMANDS = {
     "/help": "查看命令",
     "/status": "查看服务状态",
+    "/rules": "按名称查询规则集 /rules [关键词] · F4 编辑",
     "/quit": "退出 VoxRelay",
 }
 
@@ -74,6 +77,18 @@ class CommandLine(Input):
 
 
 class VoxRelay(App[None]):
+    BINDINGS: ClassVar[list[BindingType]] = [("f4", "rules", "规则集")]
+
+    async def action_quit(self) -> None:
+        if isinstance(self.screen, RuleEditor):
+            self.screen.action_leave(quit_app=True)
+        elif not self.screen.is_modal:
+            await super().action_quit()
+
+    def action_rules(self) -> None:
+        if self.screen is self.screen_stack[0]:
+            self.push_screen(RuleList(self.api.config["CONFIG_STORE"]))
+
     AUTO_FOCUS = "CommandLine"
     CSS = "RichLog { height: 1fr; } CommandLine { dock: bottom; }"
 
@@ -100,6 +115,12 @@ class VoxRelay(App[None]):
             self.exit()
         elif command == "/status":
             self.api.logger.info("VoxRelay 正在运行")
+        elif command.split(maxsplit=1)[0] == "/rules":
+            rows = rule_summaries(
+                self.api.config["CONFIG_STORE"].load(), command.removeprefix("/rules")
+            )
+            for row in rows.values() or ["没有匹配的规则集"]:
+                self.api.logger.info("%s", row)
         elif command == "/help":
             for name, description in COMMANDS.items():
                 self.api.logger.info("%s  %s", name, description)
