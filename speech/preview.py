@@ -34,24 +34,23 @@ def play_mp3(audio: bytes) -> None:
             )
         except (OSError, subprocess.CalledProcessError) as exc:
             raise RuntimeError("请检查 mpv 和音频输出设备。") from exc
-        return
+    else:
+        from ctypes import windll
 
-    from ctypes import windll
+        def send(command: str) -> None:
+            error = windll.winmm.mciSendStringW(command, None, 0, None)
+            if error:
+                raise OSError(f"Windows 播放失败（MCI {error}）。")
 
-    def send(command: str) -> None:
-        error = windll.winmm.mciSendStringW(command, None, 0, None)
-        if error:
-            raise OSError(f"Windows 播放失败（MCI {error}）。")
-
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "preview.mp3"
-        path.write_bytes(audio)
-        alias = "vox" + uuid4().hex
-        send(f'open "{path}" type mpegvideo alias {alias}')
-        try:
-            send(f"play {alias} wait")
-        finally:
-            send(f"close {alias}")
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "preview.mp3"
+            path.write_bytes(audio)
+            alias = "vox" + uuid4().hex
+            send(f'open "{path}" type mpegvideo alias {alias}')
+            try:
+                send(f"play {alias} wait")
+            finally:
+                send(f"close {alias}")
 
 
 def preview(settings: Settings, rule: RuleSet, text: str) -> Preview:
