@@ -2,7 +2,7 @@ import pytest
 from flask.testing import FlaskClient
 
 
-def test_danmaku_decodes_query_once(
+def test_get_decodes_query_once(
     client: FlaskClient, edge_requests: list[tuple[str, str, str]]
 ) -> None:
     response = client.get(

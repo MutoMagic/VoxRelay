@@ -236,18 +236,18 @@ def test_openai_reports_edge_errors_and_allows_a_retry(
     assert len(edge_requests) == 2
 
 
-def test_danmaku_and_openai_share_synthesized_audio(
+def test_get_and_post_share_synthesized_audio(
     client: FlaskClient, edge_requests: list[tuple[str, str, str]]
 ) -> None:
     text = "弹幕：  欢迎来到 C++ 直播间！"
     danmaku = client.get("/v1/audio/speech", query_string={"input": text})
-    openai = client.post(
+    read_aloud = client.post(
         "/v1/audio/speech",
         json={"model": "tts-1", "input": text},
         headers=READ_ALOUD_HEADERS,
     )
 
-    assert danmaku.status_code == openai.status_code == 200
-    assert danmaku.data == openai.data == b"ID3test audio"
-    assert danmaku.mimetype == openai.mimetype == "audio/mpeg"
+    assert danmaku.status_code == read_aloud.status_code == 200
+    assert danmaku.data == read_aloud.data == b"ID3test audio"
+    assert danmaku.mimetype == read_aloud.mimetype == "audio/mpeg"
     assert edge_requests == [(text, "zh-CN-XiaoxiaoNeural", "+0%")]
