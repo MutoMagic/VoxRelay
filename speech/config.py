@@ -36,11 +36,14 @@ class Settings:
         text: str,
         voice: str | None = None,
         rate: str | None = None,
+        *,
+        trace: list[str] | None = None,
     ) -> tuple[str, str, str]:
         return ruleset.prepare(
             text,
             voice or ruleset.voice or self.voice,
             rate or ruleset.rate or self.rate,
+            trace=trace,
         )
 
 

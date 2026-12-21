@@ -38,7 +38,12 @@ class RuleSet:
     strict: bool = False
 
     def prepare(
-        self, text: str, voice: str | None = None, rate: str | None = None
+        self,
+        text: str,
+        voice: str | None = None,
+        rate: str | None = None,
+        *,
+        trace: list[str] | None = None,
     ) -> tuple[str, str, str]:
         for index, step in enumerate(self.steps, 1):
             try:
@@ -48,6 +53,8 @@ class RuleSet:
                     raise PreprocessingError(
                         f"「{self.name}」第 {index} 步预处理失败，{exc}"
                     ) from exc
+            if trace is not None:
+                trace.append(text)
         return text, voice or self.voice or DEFAULT_VOICE, rate or self.rate or "+0%"
 
 

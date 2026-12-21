@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import datetime
 from typing import ClassVar
@@ -10,7 +11,9 @@ from textual.binding import BindingType
 from textual.message import Message
 from textual.widgets import Input, RichLog
 
+from speech.config import ConfigStore
 from speech.editor import RuleEditor, RuleList, rule_summaries
+from speech.preview import Preview, preview
 
 LOG_COLORS = {"DEBUG": "cyan", "INFO": "green", "WARN": "yellow", "ERROR": "red"}
 
@@ -34,6 +37,7 @@ COMMANDS = {
     "/help": "查看命令",
     "/status": "查看服务状态",
     "/rules": "按名称查询规则集 /rules [关键词] · F4 编辑",
+    "/try": "预览 /try [--play] <规则集> <文本> · 加 --play 试听",
     "/quit": "退出 VoxRelay",
 }
 
@@ -45,7 +49,8 @@ class CommandLine(Input):
         ("tab", "complete", "补全"),
     ]
 
-    def __init__(self) -> None:
+    def __init__(self, store: ConfigStore) -> None:
+        self.store = store
         super().__init__(placeholder="/help 查看命令 · Tab 补全 · ↑↓ 历史")
         self.history: list[str] = []
         self.position = 0
@@ -71,6 +76,21 @@ class CommandLine(Input):
 
     def action_complete(self) -> None:
         matches = [name for name in COMMANDS if name.startswith(self.value)]
+        if self.value.startswith("/try "):
+            play = "/try --play "
+            prefix = play if self.value.startswith(play) else "/try "
+            matches = [play] if play.startswith(self.value) and prefix != play else []
+            for name in self.store.load().rulesets:
+                quoted = json.dumps(name, ensure_ascii=False)
+                if (prefix + name).startswith(self.value) or (
+                    prefix + quoted
+                ).startswith(self.value):
+                    token = (
+                        quoted
+                        if " " in name or name.startswith('"') or name == "--play"
+                        else name
+                    )
+                    matches.append(prefix + token + " ")
         if len(matches) == 1:
             self.value = matches[0]
             self.cursor_position = len(self.value)
@@ -102,12 +122,14 @@ class VoxRelay(App[None]):
     def compose(self) -> ComposeResult:
         self.records = RichLog(wrap=True, min_width=1, max_lines=5000)
         yield self.records
-        yield CommandLine()
+        yield CommandLine(self.api.config["CONFIG_STORE"])
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if not isinstance(event.input, CommandLine):
             return
-        command = event.value.strip()
+        command = event.value.lstrip()
+        if not command.startswith("/try "):
+            command = command.rstrip()
         if not command:
             return
         event.input.remember(command)
@@ -121,11 +143,48 @@ class VoxRelay(App[None]):
             )
             for row in rows.values() or ["没有匹配的规则集"]:
                 self.api.logger.info("%s", row)
+        elif command.split(maxsplit=1)[0] == "/try":
+            settings = self.api.config["CONFIG_STORE"].load()
+            args = command.removeprefix("/try").lstrip()
+            play = args.startswith("--play ")
+            if play:
+                args = args.removeprefix("--play ").lstrip()
+            if args.startswith('"'):
+                try:
+                    name, end = json.JSONDecoder().raw_decode(args)
+                except ValueError:
+                    self.api.logger.warning("规则集名称的双引号或转义不正确。")
+                    return
+                rest = args[end:]
+                text = rest[1:] if rest.startswith(" ") else ""
+            else:
+                name, _, text = args.partition(" ")
+            if not text:
+                self.api.logger.warning("用法 /try [--play] <规则集> <文本>")
+                return
+            if name not in settings.rulesets:
+                self.api.logger.warning("找不到规则集「%s」。", name)
+                return
+            try:
+                result = preview(settings, settings.rulesets[name], text)
+            except ValueError as exc:
+                self.api.logger.warning("%s", exc)
+                return
+            for line in result.lines:
+                self.api.logger.info("%s", line)
+            if play:
+                self.run_worker(lambda: self.play_preview(result), thread=True)
         elif command == "/help":
             for name, description in COMMANDS.items():
                 self.api.logger.info("%s  %s", name, description)
         else:
             self.api.logger.warning("未知命令，请输入 /help 查看命令。")
+
+    def play_preview(self, result: Preview) -> None:
+        try:
+            result.play()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.api.logger.error("试听失败，%s", exc)
 
     def on_mount(self) -> None:
         logger = self.api.logger

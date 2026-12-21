@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 from typing import ClassVar
 
@@ -7,9 +8,10 @@ from textual.app import ComposeResult
 from textual.binding import BindingType
 from textual.containers import Horizontal
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Checkbox, Input, OptionList, Static
+from textual.widgets import Checkbox, Input, OptionList, RichLog, Static
 
 from speech.config import ConfigStore, Settings
+from speech.preview import Preview, preview
 from speech.rules import CollapseWhitespace, Replace, RuleSet
 
 
@@ -141,6 +143,50 @@ class LeaveDialog(ModalScreen[str]):
         self.dismiss(("cancel", "discard", "save")[event.option_index])
 
 
+class DraftPreview(ModalScreen[None]):
+    AUTO_FOCUS = "Input"
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("escape", "app.pop_screen", "返回"),
+        ("f10", "preview(True)", "试听"),
+    ]
+
+    def __init__(self, settings: Settings, rule: RuleSet, text: str):
+        super().__init__()
+        self.settings = settings
+        self.rule = rule
+        self.sample = Input(text, placeholder="输入待播报文本")
+
+    def compose(self) -> ComposeResult:
+        yield Static(
+            f"草稿「{self.rule.name}」 · Enter 静音预览 · F10 试听 · Esc 返回编辑",
+            markup=False,
+        )
+        yield self.sample
+        self.output = RichLog(wrap=True, min_width=1)
+        yield self.output
+
+    def on_input_submitted(self) -> None:
+        self.action_preview(False)
+
+    def action_preview(self, play: bool) -> None:
+        self.output.clear()
+        try:
+            result = preview(self.settings, self.rule, self.sample.value)
+        except ValueError as exc:
+            self.output.write(str(exc))
+            return
+        for line in result.lines:
+            self.output.write(line)
+        if play:
+            self.run_worker(self.listen(result))
+
+    async def listen(self, result: Preview) -> None:
+        try:
+            await asyncio.to_thread(result.play)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.output.write(f"试听失败，{exc}")
+
+
 class RuleEditor(Screen[None]):
     AUTO_FOCUS = "#rate"
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -152,6 +198,7 @@ class RuleEditor(Screen[None]):
         ("ctrl+down", "move_step(1)", "下移"),
         ("delete", "remove_step", "删除"),
         ("f7", "voices", "音色"),
+        ("f9", "preview", "草稿预览"),
         ("f8", "toggle_default", "默认"),
     ]
     DEFAULT_CSS = """
@@ -166,6 +213,7 @@ class RuleEditor(Screen[None]):
         self.store = store
         self.rule = rule
         self.steps = list(rule.steps)
+        self.sample = ""
         settings = store.load()
         self.saved = settings.rulesets.get(rule.name)
         self.is_default = settings.default == rule.name
@@ -193,12 +241,20 @@ class RuleEditor(Screen[None]):
         )
         self.voice.border_title = "音色 · F7 常用音色"
         yield self.voice
-        yield Static("F5 字面替换 · F6 合并空白（A   B → A B）")
+        yield Static("F5 字面替换 · F6 合并空白（A   B → A B） · F9 预览 / 试听")
         yield Static("步骤列表 · Enter 编辑替换 · Ctrl+↑↓ 移动 · Del 删除")
         self.step_list = OptionList(*(Text(step_label(step)) for step in self.steps))
         yield self.step_list
         self.status = Static("未保存" if self.saved is None else "", markup=False)
         yield self.status
+
+    def action_preview(self) -> None:
+        dialog = DraftPreview(self.store.load(), self.current_rule(), self.sample)
+
+        def remember(_: None) -> None:
+            self.sample = dialog.sample.value
+
+        self.app.push_screen(dialog, remember)
 
     def action_toggle_default(self) -> None:
         if not self.default_box.disabled:
