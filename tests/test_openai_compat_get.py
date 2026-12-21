@@ -9,6 +9,7 @@ def test_get_decodes_query_once(
         "/v1/audio/speech?input=%E4%BD%A0%E5%A5%BD+%20C%2B%2B%20%252B"
     )
     assert response.status_code == 200
+    assert response.mimetype == "audio/mpeg"
     assert response.data == b"ID3test audio"
     assert edge_requests == [("你好  C++ %2B", "zh-CN-XiaoxiaoNeural", "+0%")]
 
@@ -65,5 +66,8 @@ def test_danmaku_rejects_invalid_query(
 ) -> None:
     response = client.get(f"/v1/audio/speech?{query}")
     assert response.status_code == 400
-    assert response.get_json()["error"]["param"] == param
+    error = response.get_json()["error"]
+    assert error["param"] == param
+    assert error["type"] == "invalid_request_error"
+    assert error["message"]
     assert edge_requests == []

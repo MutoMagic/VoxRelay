@@ -236,6 +236,40 @@ def test_openai_reports_edge_errors_and_allows_a_retry(
     assert len(edge_requests) == 2
 
 
+def test_read_aloud_defaults_without_voice_or_speed(
+    client: FlaskClient, edge_requests: list[tuple[str, str, str]]
+) -> None:
+    response = client.post(
+        "/v1/audio/speech",
+        json={"model": "tts-1", "input": "你好"},
+        headers=READ_ALOUD_HEADERS,
+    )
+    assert response.status_code == 200
+    assert response.data == b"ID3test audio"
+    assert edge_requests == [("你好", "zh-CN-XiaoxiaoNeural", "+0%")]
+
+
+def test_speech_cache_distinguishes_text_voice_and_rate(
+    client: FlaskClient, edge_requests: list[tuple[str, str, str]]
+) -> None:
+    for query in [
+        {"input": "你好"},
+        {"input": "再见"},
+        {"input": "你好", "voice": "zh-CN-YunxiNeural"},
+        {"input": "你好", "speed": "1.2"},
+        {"input": "你好"},
+    ]:
+        response = client.get("/v1/audio/speech", query_string=query)
+        assert response.status_code == 200
+
+    assert edge_requests == [
+        ("你好", "zh-CN-XiaoxiaoNeural", "+0%"),
+        ("再见", "zh-CN-XiaoxiaoNeural", "+0%"),
+        ("你好", "zh-CN-YunxiNeural", "+0%"),
+        ("你好", "zh-CN-XiaoxiaoNeural", "+20%"),
+    ]
+
+
 def test_get_and_post_share_synthesized_audio(
     client: FlaskClient, edge_requests: list[tuple[str, str, str]]
 ) -> None:
