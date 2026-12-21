@@ -9,10 +9,11 @@ from textual.binding import BindingType
 from textual.containers import Horizontal
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Checkbox, Input, OptionList, RichLog, Static
+from textual.widgets.option_list import Option
 
 from speech.config import ConfigStore, Settings
 from speech.preview import Preview, preview
-from speech.rules import CollapseWhitespace, Replace, RuleSet
+from speech.rules import CollapseWhitespace, Reference, Replace, RuleSet, Step
 
 
 def rule_summaries(settings: Settings, query: str) -> dict[str, str]:
@@ -125,10 +126,75 @@ class ReplaceDialog(ModalScreen[Replace]):
             self.dismiss(Replace(self.old.value, self.new.value))
 
 
-def step_label(step: Replace | CollapseWhitespace) -> str:
+def step_label(step: Step) -> str:
+    if isinstance(step, Reference):
+        return f"引用「{step.target}」"
     if isinstance(step, Replace):
         return f"字面替换 {step.old!r} → {step.new!r}"
     return "合并空白（例如 A   B → A B）"
+
+
+class ImportMode(ModalScreen[str]):
+    AUTO_FOCUS = "OptionList"
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
+
+    def compose(self) -> ComposeResult:
+        yield Static("从其他规则集导入 · Enter 确认 · Esc 返回")
+        yield OptionList("引用 · 只跟随对方的文本预处理")
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss("reference")
+
+
+class ReferencePicker(ModalScreen[str]):
+    AUTO_FOCUS = "OptionList"
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
+
+    def __init__(self, settings: Settings, name: str):
+        super().__init__()
+        self.names = list(settings.rulesets)
+        self.owner_name = name
+        direct, indirect = settings.referrers(name)
+        self.blocked = direct | indirect
+
+    def option(self, name: str) -> Option:
+        if name == self.owner_name:
+            return Option(Text(name + " · 不能引用自身"), disabled=True)
+        if name in self.blocked:
+            return Option(Text(name + " · 会造成循环引用"), disabled=True)
+        return Option(Text(name))
+
+    def compose(self) -> ComposeResult:
+        yield Static("选择引用目标 · ↑↓ 选择 · Enter 确认 · Esc 返回")
+        yield OptionList(*(self.option(name) for name in self.names))
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(self.names[event.option_index])
+
+
+class Impact(ModalScreen[None]):
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "返回")]
+
+    def __init__(self, settings: Settings, name: str):
+        super().__init__()
+        direct, indirect = settings.referrers(name)
+        affected = direct | indirect | {name}
+        sources = [
+            source.name
+            for source in settings.sources
+            if (source.ruleset or settings.default) in affected
+        ]
+        if settings.default in affected:
+            sources.append("未登记客户端")
+        self.rows = [
+            f"直接引用者 · {'、'.join(sorted(direct)) or '无'}",
+            f"间接引用者 · {'、'.join(sorted(indirect)) or '无'}",
+            f"受影响来源 · {'、'.join(sources) or '无'}",
+        ]
+
+    def compose(self) -> ComposeResult:
+        yield Static("影响范围 · Esc 返回编辑")
+        yield OptionList(*(Text(row) for row in self.rows))
 
 
 class LeaveDialog(ModalScreen[str]):
@@ -192,6 +258,8 @@ class RuleEditor(Screen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "leave", "返回"),
         ("ctrl+s", "save", "保存"),
+        ("ctrl+g", "impact", "影响范围"),
+        ("f2", "import_steps", "导入"),
         ("f5", "add_replace", "添加替换"),
         ("f6", "append_space", "合并空白"),
         ("ctrl+up", "move_step(-1)", "上移"),
@@ -241,6 +309,7 @@ class RuleEditor(Screen[None]):
         )
         self.voice.border_title = "音色 · F7 常用音色"
         yield self.voice
+        yield Static("F2 从其他规则集导入 · Ctrl+G 查看影响范围")
         yield Static("F5 字面替换 · F6 合并空白（A   B → A B） · F9 预览 / 试听")
         yield Static("步骤列表 · Enter 编辑替换 · Ctrl+↑↓ 移动 · Del 删除")
         self.step_list = OptionList(*(Text(step_label(step)) for step in self.steps))
@@ -300,6 +369,26 @@ class RuleEditor(Screen[None]):
         )
         self.step_list.focus()
         self.update_status()
+
+    def action_impact(self) -> None:
+        settings = self.store.load()
+        if self.default_box.value:
+            settings = replace(settings, default=self.rule.name)
+        self.app.push_screen(Impact(settings, self.rule.name))
+
+    def action_import_steps(self) -> None:
+        def select(mode: str | None) -> None:
+            if mode == "reference":
+                self.app.push_screen(
+                    ReferencePicker(self.store.load(), self.rule.name), append
+                )
+
+        def append(target: str | None) -> None:
+            if target is not None:
+                self.steps.append(Reference(target))
+                self.show_steps(len(self.steps) - 1)
+
+        self.app.push_screen(ImportMode(), select)
 
     def action_append_space(self) -> None:
         self.steps.append(CollapseWhitespace())

@@ -1,6 +1,7 @@
 import logging
 import re
 from dataclasses import dataclass, field, replace
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -14,8 +15,11 @@ from speech.rules import (
     DEFAULT_VOICE,
     EDGE_VOICE_NAME,
     CollapseWhitespace,
+    PreprocessingError,
+    Reference,
     Replace,
     RuleSet,
+    Step,
 )
 from speech.sources import Source
 
@@ -30,6 +34,20 @@ class Settings:
     rate: str = "+0%"
     sources: tuple[Source, ...] = ()
 
+    def referrers(self, name: str) -> tuple[set[str], set[str]]:
+        users: dict[str, set[str]] = {}
+        for rule in self.rulesets.values():
+            for target in rule.references:
+                users.setdefault(target, set()).add(rule.name)
+        direct = users.get(name, set())
+        pending = direct.copy()
+        ancestors: set[str] = set()
+        while pending:
+            current = pending.pop()
+            ancestors.add(current)
+            pending.update(users.get(current, set()) - ancestors)
+        return direct, ancestors - direct
+
     def prepare(
         self,
         ruleset: RuleSet,
@@ -37,18 +55,52 @@ class Settings:
         voice: str | None = None,
         rate: str | None = None,
         *,
-        trace: list[str] | None = None,
+        trace: list[tuple[str, str]] | None = None,
     ) -> tuple[str, str, str]:
-        return ruleset.prepare(
-            text,
+        if self.rulesets.get(ruleset.name) != ruleset:
+            validate_references({**self.rulesets, ruleset.name: ruleset})
+
+        def apply(rule: RuleSet, value: str, path: str) -> str:
+            for index, step in enumerate(rule.steps, 1):
+                if isinstance(step, Reference):
+                    nested = f"{path} → {step.target}"
+                    if trace is not None:
+                        trace.append((f"引用 {nested}", value))
+                    value = apply(self.rulesets[step.target], value, nested)
+                    continue
+                try:
+                    value = step.apply(value)
+                except PreprocessingError as exc:
+                    if ruleset.strict:
+                        raise PreprocessingError(
+                            f"「{path}」第 {index} 步预处理失败，{exc}"
+                        ) from exc
+                if trace is not None:
+                    trace.append((f"{path} 第 {index} 步", value))
+            return value
+
+        return (
+            apply(ruleset, text, ruleset.name),
             voice or ruleset.voice or self.voice,
             rate or ruleset.rate or self.rate,
-            trace=trace,
         )
 
 
-def _step(data: Any) -> Replace | CollapseWhitespace:
+def validate_references(rulesets: dict[str, RuleSet]) -> None:
+    graph = {name: rule.references for name, rule in rulesets.items()}
+    for name, targets in graph.items():
+        for target in targets - rulesets.keys():
+            raise ValueError(f"「{name}」引用的规则集「{target}」不存在。")
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as exc:
+        raise ValueError("循环引用 " + " → ".join(exc.args[1][::-1])) from exc
+
+
+def _step(data: Any) -> Step:
     match data:
+        case {"ref": str(target)} if len(data) == 1:
+            return Reference(target)
         case {"collapse": True} if len(data) == 1:
             return CollapseWhitespace()
         case {"old": str(old), "new": str(new)} if len(data) == 2:
@@ -95,6 +147,7 @@ def _read(data: dict[str, Any]) -> Settings:
                 raise ValueError(f"「{name}」的 steps 应为数组。")
             fields["steps"] = tuple(_step(item) for item in fields["steps"])
         rulesets[name] = replace(base, **fields)
+    validate_references(rulesets)
     entries = data.pop("sources", [])
     if not isinstance(entries, list):
         raise TypeError("sources 应为数组。")
@@ -230,7 +283,9 @@ def _write_rules(tables: Any, original: Settings, settings: Settings) -> None:
             steps = fields.setdefault("steps", tomlkit.array())
             for i, step in enumerate(rule.steps):
                 item = tomlkit.inline_table()
-                if isinstance(step, Replace):
+                if isinstance(step, Reference):
+                    item["ref"] = step.target
+                elif isinstance(step, Replace):
                     item.update(old=step.old, new=step.new)
                 else:
                     item["collapse"] = True

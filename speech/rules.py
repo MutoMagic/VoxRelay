@@ -30,32 +30,24 @@ class CollapseWhitespace:
 
 
 @dataclass(frozen=True)
+class Reference:
+    target: str
+
+
+Step = Replace | CollapseWhitespace | Reference
+
+
+@dataclass(frozen=True)
 class RuleSet:
     name: str
-    steps: tuple[Replace | CollapseWhitespace, ...] = ()
+    steps: tuple[Step, ...] = ()
     voice: str | None = None
     rate: str | None = None
     strict: bool = False
 
-    def prepare(
-        self,
-        text: str,
-        voice: str | None = None,
-        rate: str | None = None,
-        *,
-        trace: list[str] | None = None,
-    ) -> tuple[str, str, str]:
-        for index, step in enumerate(self.steps, 1):
-            try:
-                text = step.apply(text)
-            except PreprocessingError as exc:
-                if self.strict:
-                    raise PreprocessingError(
-                        f"「{self.name}」第 {index} 步预处理失败，{exc}"
-                    ) from exc
-            if trace is not None:
-                trace.append(text)
-        return text, voice or self.voice or DEFAULT_VOICE, rate or self.rate or "+0%"
+    @property
+    def references(self) -> set[str]:
+        return {step.target for step in self.steps if isinstance(step, Reference)}
 
 
 DEFAULT = RuleSet("默认")

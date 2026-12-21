@@ -57,12 +57,12 @@ def play_mp3(audio: bytes) -> None:
 def preview(settings: Settings, rule: RuleSet, text: str) -> Preview:
     if not text.strip() or len(text) > 4096 or text.strip() == "$TTSTEXT":
         raise ValueError("请输入 1 至 4096 个字符的有效文本。")
-    trace: list[str] = []
+    trace: list[tuple[str, str]] = []
     speech = settings.prepare(rule, text, trace=trace)
     final, voice, rate = speech
     if not final.strip() or final.strip() == "$TTSTEXT":
         raise ValueError("预处理后没有可播报的文本。")
     lines = [f"预览「{rule.name}」原文 · {text}"]
-    lines.extend(f"第 {i} 步 · {value}" for i, value in enumerate(trace, 1))
+    lines.extend(f"{label} · {value}" for label, value in trace)
     lines.extend([f"最终文本 · {final}", f"音色与语速 · {voice} {rate}"])
     return Preview(lines, speech)
