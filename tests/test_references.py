@@ -246,6 +246,7 @@ ruleset="通用"
             )
             assert "离线" not in visible(terminal) and "前往编辑" in visible(terminal)
             await pilot.press("enter", *action)
+            await pilot.pause()
             assert "合并空白（例如" in visible(terminal)
             assert "引用「通用」" not in visible(terminal)
             await pilot.press("ctrl+s", "escape", "delete", "down", "enter")
