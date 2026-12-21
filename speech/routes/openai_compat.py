@@ -19,6 +19,19 @@ SPEECH_REQUEST_FIELDS = {
 READ_ALOUD_ORIGIN = "chrome-extension://hdhinadidafjejdhmfkjgnolgimiaplp"
 
 
+@openai_compat.before_request
+def log_request() -> None:
+    uri = (
+        request.environ.get("RAW_URI")
+        or request.environ.get("REQUEST_URI")
+        or request.full_path
+    )
+    if request.method == "GET":
+        current_app.logger.debug("GET %s", uri)
+    elif request.method == "POST":
+        current_app.logger.debug("POST %s %r", uri, request.get_json(silent=True))
+
+
 @openai_compat.after_app_request
 def allow_read_aloud(response: Response) -> Response:
     if request.path.startswith("/v1/"):
@@ -41,6 +54,10 @@ def openai_error(
     error_type: str = "invalid_request_error",
     code: str | None = None,
 ) -> tuple[Response, int]:
+    if status >= 500:
+        current_app.logger.error("%s %s", status, message)
+    else:
+        current_app.logger.warning("%s %s", status, message)
     return (
         jsonify(
             error={"message": message, "type": error_type, "param": param, "code": code}
@@ -74,10 +91,6 @@ def create_speech() -> ResponseReturnValue:
         payload.setdefault("model", SPEECH_MODEL)
         if "speed" in payload:
             payload["speed"] = request.args.get("speed", type=float)
-    current_app.logger.info(
-        "/v1/audio/speech 请求参数=%r",
-        payload if payload is not None else request.get_data(as_text=True),
-    )
     if not isinstance(payload, dict):
         return openai_error(
             "请将 Content-Type 设为 application/json，并发送 JSON 对象。"
@@ -182,4 +195,9 @@ def create_speech() -> ResponseReturnValue:
             "微软 Edge 未能生成音频。", status=502, error_type="server_error"
         )
 
+    client = (
+        request.headers.get("Origin") or request.user_agent.string or request.method
+    )
+    current_app.logger.debug("%s %s", voice, rate)
+    current_app.logger.info("%s [%s] %s", client, ruleset.name, text)
     return Response(audio, mimetype="audio/mpeg")
