@@ -5,7 +5,7 @@ from typing import ClassVar
 import tomlkit
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.binding import BindingType
+from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Checkbox, Input, OptionList, RichLog, Static
@@ -14,6 +14,7 @@ from textual.widgets.option_list import Option
 from speech.config import ConfigStore, Settings
 from speech.preview import Preview, preview
 from speech.rules import CollapseWhitespace, Reference, Replace, RuleSet, Step
+from speech.sources import Source
 
 
 def rule_summaries(settings: Settings, query: str) -> dict[str, str]:
@@ -25,11 +26,49 @@ def rule_summaries(settings: Settings, query: str) -> dict[str, str]:
     }
 
 
+DeleteChoice = Source | tuple[RuleSet, int] | str
+
+
+class DeleteDialog(ModalScreen[DeleteChoice]):
+    AUTO_FOCUS = "OptionList"
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
+
+    def __init__(self, settings: Settings, name: str):
+        super().__init__()
+        self.choices: dict[str, DeleteChoice] = {}
+        for source in settings.sources:
+            if source.ruleset == name:
+                self.choices[f"绑定来源 · {source.name} · 前往设置"] = source
+        for rule in settings.rulesets.values():
+            for i, step in enumerate(rule.steps):
+                if step == Reference(name):
+                    self.choices[
+                        f"直接引用者 · {rule.name} 第 {i + 1} 步 · 前往编辑"
+                    ] = (rule, i)
+        if self.choices or settings.default == name:
+            self.title_text = f"无法删除「{name}」。"
+            if settings.default == name:
+                self.title_text += "请先更换默认规则集。"
+            if not self.choices:
+                self.choices["返回"] = "cancel"
+        else:
+            self.title_text = f"确认删除「{name}」？"
+            self.choices = {"取消": "cancel", "确认删除": "delete"}
+
+    def compose(self) -> ComposeResult:
+        yield Static(self.title_text + " · Enter 选择 · Esc 返回", markup=False)
+        yield OptionList(*(Text(label) for label in self.choices))
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(list(self.choices.values())[event.option_index])
+
+
 class RuleList(Screen[None]):
     AUTO_FOCUS = "Input"
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "返回"),
         ("ctrl+n", "new_rule", "新建"),
+        ("delete", "delete_rule", "删除"),
     ]
 
     def __init__(self, store: ConfigStore):
@@ -38,9 +77,10 @@ class RuleList(Screen[None]):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "规则集 · Tab 选取 · Enter 编辑 · Ctrl+N 按输入名称新建 · Esc 返回"
+            "规则集 · Tab 选取 · Enter 编辑 · Del 删除 · Ctrl+N 按输入名称新建 · Esc 返回"
         )
         self.query_input = Input(placeholder="输入名称筛选或新建")
+        self.names: list[str] = []
         self.options = OptionList()
         yield self.query_input
         yield self.options
@@ -53,10 +93,51 @@ class RuleList(Screen[None]):
         self.refresh_list()
 
     def refresh_list(self) -> None:
+        index = self.options.highlighted
+        selected = self.names[index] if index is not None else None
         rows = rule_summaries(self.settings, self.query_input.value)
         self.names = list(rows)
         self.options.set_options(Text(row) for row in rows.values())
-        self.options.highlighted = 0 if rows else None
+        self.options.highlighted = (
+            self.names.index(selected)
+            if selected is not None and selected in rows
+            else (0 if rows else None)
+        )
+
+    def action_delete_rule(self) -> None:
+        index = self.options.highlighted
+        if not self.options.has_focus or index is None:
+            return
+        name = self.names[index]
+        settings = self.store.load()
+        if name not in settings.rulesets:
+            self.on_screen_resume()
+            return
+
+        def resolve(choice: DeleteChoice | None) -> None:
+            if isinstance(choice, Source):
+                from speech.source_screen import SourceEditor
+
+                self.app.push_screen(SourceEditor(self.store, choice))
+            elif isinstance(choice, tuple):
+                rule, step = choice
+                self.app.push_screen(RuleEditor(self.store, rule, step))
+            elif choice == "delete":
+                if self.store.load() != settings:
+                    self.notify("配置已变更，请重新检查后再删除。")
+                    return
+                del settings.rulesets[name]
+                try:
+                    self.store.save(settings)
+                except (
+                    ValueError,
+                    TypeError,
+                    OSError,
+                    tomlkit.exceptions.TOMLKitError,
+                ) as exc:
+                    self.notify(f"删除失败，{exc}", severity="error")
+
+        self.app.push_screen(DeleteDialog(settings, name), resolve)
 
     def action_new_rule(self) -> None:
         name = self.query_input.value.strip()
@@ -140,19 +221,20 @@ class ImportMode(ModalScreen[str]):
 
     def compose(self) -> ComposeResult:
         yield Static("从其他规则集导入 · Enter 确认 · Esc 返回")
-        yield OptionList("引用 · 只跟随对方的文本预处理")
+        yield OptionList("引用 · 只跟随对方的文本预处理", "复制 · 导入一份可编辑的副本")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        self.dismiss("reference")
+        self.dismiss(("reference", "copy")[event.option_index])
 
 
-class ReferencePicker(ModalScreen[str]):
+class ImportPicker(ModalScreen[str]):
     AUTO_FOCUS = "OptionList"
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
 
-    def __init__(self, settings: Settings, name: str):
+    def __init__(self, settings: Settings, name: str, mode: str):
         super().__init__()
-        self.names = list(settings.rulesets)
+        self.copying = mode == "copy"
+        self.names = [n for n in settings.rulesets if not self.copying or n != name]
         self.owner_name = name
         direct, indirect = settings.referrers(name)
         self.blocked = direct | indirect
@@ -160,16 +242,58 @@ class ReferencePicker(ModalScreen[str]):
     def option(self, name: str) -> Option:
         if name == self.owner_name:
             return Option(Text(name + " · 不能引用自身"), disabled=True)
-        if name in self.blocked:
+        if not self.copying and name in self.blocked:
             return Option(Text(name + " · 会造成循环引用"), disabled=True)
         return Option(Text(name))
 
     def compose(self) -> ComposeResult:
-        yield Static("选择引用目标 · ↑↓ 选择 · Enter 确认 · Esc 返回")
+        kind = "复制" if self.copying else "引用"
+        yield Static(f"选择{kind}目标 · ↑↓ 选择 · Enter 确认 · Esc 返回")
         yield OptionList(*(self.option(name) for name in self.names))
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(self.names[event.option_index])
+
+
+class CopyDialog(ModalScreen[bool]):
+    AUTO_FOCUS = "Checkbox"
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("escape", "app.pop_screen", "取消"),
+        Binding("enter", "confirm", "确认", priority=True),
+    ]
+
+    def __init__(self, rule: RuleSet, blocked: bool):
+        super().__init__()
+        self.rule = rule
+        self.keep = Checkbox("保留内部引用", not blocked, disabled=blocked)
+        self.note = Static()
+
+    def compose(self) -> ComposeResult:
+        yield Static(
+            f"复制「{self.rule.name}」的预处理步骤 · 空格切换 · Enter 确认 · Esc 取消",
+            markup=False,
+        )
+        yield self.keep
+        yield self.note
+
+    def on_mount(self) -> None:
+        self.on_checkbox_changed()
+
+    def on_checkbox_changed(self) -> None:
+        if self.keep.disabled:
+            self.note.update("保留内部引用会造成循环引用，已改为递归展开全部引用。")
+            return
+        effect = (
+            "副本独立于原规则集，内部引用继续跟随更新。"
+            if self.keep.value
+            else "递归展开全部引用，副本完全独立。"
+        )
+        if not self.rule.references:
+            effect += "当前规则集没有内部引用。"
+        self.note.update(effect)
+
+    def action_confirm(self) -> None:
+        self.dismiss(self.keep.value)
 
 
 class Impact(ModalScreen[None]):
@@ -276,11 +400,14 @@ class RuleEditor(Screen[None]):
     RuleEditor .heading { background: $boost; text-style: bold; }
     """
 
-    def __init__(self, store: ConfigStore, rule: RuleSet):
+    def __init__(
+        self, store: ConfigStore, rule: RuleSet, focus_step: int | None = None
+    ):
         super().__init__()
         self.store = store
         self.rule = rule
         self.steps = list(rule.steps)
+        self.focus_step = focus_step
         self.sample = ""
         settings = store.load()
         self.saved = settings.rulesets.get(rule.name)
@@ -311,11 +438,17 @@ class RuleEditor(Screen[None]):
         yield self.voice
         yield Static("F2 从其他规则集导入 · Ctrl+G 查看影响范围")
         yield Static("F5 字面替换 · F6 合并空白（A   B → A B） · F9 预览 / 试听")
-        yield Static("步骤列表 · Enter 编辑替换 · Ctrl+↑↓ 移动 · Del 删除")
+        yield Static(
+            "步骤列表 · Enter 编辑替换或将引用转为副本 · Ctrl+↑↓ 移动 · Del 删除"
+        )
         self.step_list = OptionList(*(Text(step_label(step)) for step in self.steps))
         yield self.step_list
         self.status = Static("未保存" if self.saved is None else "", markup=False)
         yield self.status
+
+    def on_mount(self) -> None:
+        if self.focus_step is not None:
+            self.call_after_refresh(self.show_steps, self.focus_step)
 
     def action_preview(self) -> None:
         dialog = DraftPreview(self.store.load(), self.current_rule(), self.sample)
@@ -377,18 +510,41 @@ class RuleEditor(Screen[None]):
         self.app.push_screen(Impact(settings, self.rule.name))
 
     def action_import_steps(self) -> None:
-        def select(mode: str | None) -> None:
-            if mode == "reference":
-                self.app.push_screen(
-                    ReferencePicker(self.store.load(), self.rule.name), append
-                )
+        settings = self.store.load()
 
-        def append(target: str | None) -> None:
-            if target is not None:
-                self.steps.append(Reference(target))
-                self.show_steps(len(self.steps) - 1)
+        def select(mode: str | None) -> None:
+            if mode is None:
+                return
+
+            def append(target: str | None) -> None:
+                if target is None:
+                    return
+                if mode == "copy":
+                    self.copy_steps(settings, target, len(self.steps))
+                else:
+                    self.steps.append(Reference(target))
+                    self.show_steps(len(self.steps) - 1)
+
+            self.app.push_screen(ImportPicker(settings, self.rule.name, mode), append)
 
         self.app.push_screen(ImportMode(), select)
+
+    def copy_steps(self, settings: Settings, target: str, index: int) -> None:
+        rule = settings.rulesets.get(target)
+        if rule is None:
+            self.notify("引用目标已删除，请检查当前草稿。", severity="error")
+            return
+
+        def confirm(keep: bool | None) -> None:
+            if keep is None:
+                return
+            self.steps[index : index + 1] = (
+                rule.steps if keep else settings.expanded_steps(target)
+            )
+            self.show_steps(index)
+
+        direct, indirect = settings.referrers(self.rule.name)
+        self.app.push_screen(CopyDialog(rule, target in direct | indirect), confirm)
 
     def action_append_space(self) -> None:
         self.steps.append(CollapseWhitespace())
@@ -409,6 +565,8 @@ class RuleEditor(Screen[None]):
         step = self.steps[event.option_index]
         if isinstance(step, Replace):
             self.edit_replace(event.option_index, step)
+        elif isinstance(step, Reference):
+            self.copy_steps(self.store.load(), step.target, event.option_index)
 
     def action_move_step(self, offset: int) -> None:
         index = self.step_list.highlighted

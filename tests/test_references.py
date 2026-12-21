@@ -135,3 +135,127 @@ ruleset = "默认"
             assert edge_requests == [("甲丙", "zh-CN-XiaoxiaoNeural", "+20%")]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_copy_only_follows_retained_internal_references(
+    client: FlaskClient, tmp_path: Path, edge_requests: list, keep: bool
+) -> None:
+    path = tmp_path / "voxrelay.toml"
+    path.write_text(
+        CHAIN.replace('steps = [{ref = "通用"}]', "steps = []"), encoding="utf8"
+    )
+
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press(
+                "f4", "弹", "enter", "f2", "down", "enter", "down", "enter"
+            )
+            assert "保留内部引用" in visible(terminal)
+            if not keep:
+                await pilot.press("space")
+                assert "展开" in visible(terminal)
+            await pilot.press("enter", "ctrl+s")
+            assert "已保存" in visible(terminal), visible(terminal)
+            await pilot.press("escape", "escape")
+            for name, old, new in [("通", "乙", "丁"), ("读", "乙", "丙")]:
+                await pilot.press(
+                    "f4",
+                    name,
+                    "enter",
+                    "f5",
+                    old,
+                    "enter",
+                    new,
+                    "enter",
+                    "ctrl+s",
+                    "escape",
+                    "escape",
+                )
+            await asyncio.to_thread(
+                client.get, "/v1/audio/speech", query_string={"input": "甲"}
+            )
+            assert edge_requests == [
+                ("甲丙" if keep else "甲乙", "zh-CN-XiaoxiaoNeural", "+20%")
+            ]
+
+    asyncio.run(run())
+
+
+def test_copy_cycle_requires_expansion(client: FlaskClient, tmp_path: Path) -> None:
+    (tmp_path / "voxrelay.toml").write_text(CHAIN, encoding="utf8")
+
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press(
+                "f4", "读", "enter", "f2", "down", "enter", "down", "enter"
+            )
+            assert "循环引用" in visible(terminal)
+            await pilot.press("space", "enter")
+            assert visible(terminal).count("字面替换 '甲'") == 2
+
+    asyncio.run(run())
+
+
+def test_copy_reference_without_internal_references(
+    client: FlaskClient, tmp_path: Path
+) -> None:
+    (tmp_path / "voxrelay.toml").write_text(CHAIN, encoding="utf8")
+
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press("f4", "通", "enter", "shift+tab", "enter")
+            assert "当前规则集没有内部引用。" in visible(terminal)
+            await pilot.press("space")
+            assert "展开" in visible(terminal)
+            assert "当前规则集没有内部引用。" in visible(terminal)
+            await pilot.press("escape")
+            assert "引用「读音」" in visible(terminal)
+            await pilot.press("enter", "enter")
+            assert "字面替换 '甲'" in visible(terminal)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("action", [("delete",), ("enter", "enter")])
+def test_delete_after_rebinding_and_resolving_reference(
+    client: FlaskClient, tmp_path: Path, action: tuple[str, ...]
+) -> None:
+    (tmp_path / "voxrelay.toml").write_text(
+        CHAIN.replace(
+            'steps = [{ref = "通用"}]', 'steps = [{collapse=true},{ref = "通用"}]'
+        )
+        + """
+[[sources]]
+name="离线"
+ruleset="通用"
+""",
+        encoding="utf8",
+    )
+
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press("f4", "弹", "tab", "delete")
+            assert "先更换默认" in visible(terminal)
+            await pilot.press("escape", "escape", "f4", "tab", "down", "down", "delete")
+            output = visible(terminal)
+            assert "离线 · 前往设置" in output
+            assert "弹幕 第 2 步 · 前往编辑" in output
+            await pilot.press("enter")
+            assert "来源设置" in visible(terminal) and "离线" in visible(terminal)
+            await pilot.press(
+                "tab", "enter", "home", "enter", "ctrl+s", "escape", "delete"
+            )
+            assert "离线" not in visible(terminal) and "前往编辑" in visible(terminal)
+            await pilot.press("enter", *action)
+            assert "合并空白（例如" in visible(terminal)
+            assert "引用「通用」" not in visible(terminal)
+            await pilot.press("ctrl+s", "escape", "delete", "down", "enter")
+            await pilot.pause()
+            assert "通用 ·" not in visible(terminal) and "弹幕 ·" in visible(terminal)
+
+    asyncio.run(run())

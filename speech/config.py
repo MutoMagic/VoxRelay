@@ -48,6 +48,15 @@ class Settings:
             pending.update(users.get(current, set()) - ancestors)
         return direct, ancestors - direct
 
+    def expanded_steps(self, name: str) -> list[Step]:
+        result: list[Step] = []
+        for step in self.rulesets[name].steps:
+            if isinstance(step, Reference):
+                result.extend(self.expanded_steps(step.target))
+            else:
+                result.append(step)
+        return result
+
     def prepare(
         self,
         ruleset: RuleSet,
