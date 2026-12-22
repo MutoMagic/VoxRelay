@@ -18,8 +18,10 @@ def test_list_and_command_share_filter(client: FlaskClient) -> None:
             assert "默认 ·" not in visible(terminal)
             await pilot.press("f4", "弹")
             await pilot.pause()
-            assert summary in visible(terminal)
-            assert "默认 ·" not in visible(terminal)
+            output = visible(terminal)
+            assert summary not in output
+            assert "弹幕 → 旦幕" in output and "： → 删除" in output
+            assert "当前默认" not in output
             await pilot.press("escape")
             assert summary in visible(terminal)
 
@@ -40,7 +42,7 @@ def test_draft_and_save_in_place(client: FlaskClient, edge_requests: list) -> No
 
     async def run() -> None:
         terminal = VoxRelay(app)
-        async with terminal.run_test(size=(80, 18)) as pilot:
+        async with terminal.run_test(size=(80, 24)) as pilot:
             await pilot.press(
                 "f4", *"直播", "ctrl+n", "f8", *"+30%", "tab", "space", "f7"
             )
@@ -54,7 +56,9 @@ def test_draft_and_save_in_place(client: FlaskClient, edge_requests: list) -> No
             assert edge_requests[-1][1:] == ("zh-CN-YunxiNeural", "+30%")
             await pilot.press("escape")
             await pilot.pause()
-            assert "直播 · 0 步 · +30% · 当前默认" in visible(terminal)
+            assert "直播 · 当前默认" in visible(terminal) and "+30%" in visible(
+                terminal
+            )
 
     asyncio.run(run())
     restarted = ConfigStore(app.config["CONFIG_STORE"].path).load()
@@ -64,7 +68,7 @@ def test_draft_and_save_in_place(client: FlaskClient, edge_requests: list) -> No
 def test_order_and_edit_steps(client: FlaskClient, edge_requests: list) -> None:
     async def run() -> None:
         terminal = VoxRelay(app)
-        async with terminal.run_test(size=(80, 18)) as pilot:
+        async with terminal.run_test(size=(80, 24)) as pilot:
             await pilot.press("f4", "enter", "f5", *"A B", "enter", "X", "enter", "f6")
             assert "合并空白" in visible(terminal)
             await pilot.press(
@@ -94,9 +98,9 @@ def test_leave_with_changes(client: FlaskClient) -> None:
             await pilot.press("enter")
             assert "编辑「默认」" in visible(terminal)
             await pilot.press("escape", "down", "enter")
-            assert "默认 · 0 步" in visible(terminal)
+            assert "未设置" in visible(terminal)
             await pilot.press("enter", "f6", "escape", "down", "down", "enter")
-            assert "默认 · 1 步" in visible(terminal)
+            assert "合并空白" in visible(terminal)
 
     asyncio.run(run())
 
@@ -110,7 +114,7 @@ def test_quit_guards_edits_after_save(client: FlaskClient) -> None:
             await pilot.press("ctrl+q")
             assert "放弃修改" in visible(terminal)
             await pilot.press("escape", "escape", "down", "enter")
-            assert "默认 · 0 步" in visible(terminal)
+            assert "未设置" in visible(terminal)
 
     asyncio.run(run())
 
@@ -131,5 +135,81 @@ def test_save_guard_external_rule_and_default_changes(client, tmp_path):
             await pilot.press("f6", "ctrl+s")
             assert 'rate = "+10%"' in path.read_text("utf8")
             assert "已保存" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_rule_preview_tracks_selection_and_clips_steps(client, edge_requests):
+    from speech.config import Settings
+    from speech.rules import Reference, Replace, RuleSet
+
+    store = app.config["CONFIG_STORE"]
+    saved = store.load()
+    many = RuleSet(
+        "长步骤", steps=(Reference("弹幕"), Replace("甲" * 60, "乙" * 60)) * 20
+    )
+    store.save(Settings(rulesets={**saved.rulesets, many.name: many}))
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("f4")
+            output = visible(terminal)
+            assert "未设置" in output and "zh-CN-XiaoxiaoNeural" in output
+            await pilot.press("down", "down")
+            await pilot.pause()
+            output = visible(terminal)
+            assert "引用「弹幕」" in output and "旦幕" not in output
+            assert "… → 乙" in output and "… 另有" in output
+            await pilot.resize_terminal(120, 30)
+            await pilot.pause()
+            assert visible(terminal).count("引用「弹幕」") > output.count(
+                "引用「弹幕」"
+            )
+            assert not edge_requests
+            await pilot.press("pageup")
+            await pilot.pause()
+            assert "未设置" in visible(terminal)
+            await pilot.press("pagedown")
+            await pilot.pause()
+            assert "… 另有" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_rule_actions_by_mouse(client, edge_requests):
+    from textual.widgets import OptionList
+
+    from speech.controls import ActionButton
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+
+            async def click(action):
+                button = next(
+                    item
+                    for item in terminal.screen.query(ActionButton)
+                    if item.action == action
+                )
+                await pilot.click(button)
+                await pilot.pause()
+
+            await pilot.press("f4")
+            await pilot.click(OptionList, offset=(3, 1))
+            await pilot.pause()
+            assert "编辑「默认」" in visible(terminal)
+            await click("append_space")
+            assert "未保存" in visible(terminal)
+            await click("save")
+            assert "已保存" in visible(terminal)
+            await click("preview")
+            await pilot.press("甲")
+            await click("preview(False)")
+            assert "最终文本 · 甲" in visible(terminal)
+            assert not edge_requests
+            await click("app.pop_screen")
+            await click("leave")
+            assert "合并空白" in visible(terminal)
 
     asyncio.run(run())

@@ -1,6 +1,8 @@
 import asyncio
+import re
 
 from flask.testing import FlaskClient
+from rich.cells import cell_len
 from terminal_helpers import visible
 
 from app import app
@@ -19,8 +21,18 @@ def test_recent_clients_are_bounded_and_filterable(client: FlaskClient, edge_req
             await pilot.press("f3")
             listing = visible(terminal)
             assert "最近见过的客户端" in listing
+            assert re.search(r"Studio20.*GET.*\d\d:\d\d:\d\d", listing)
             assert "Studio00" not in listing
             assert all(f"Studio{i:02}" in listing for i in range(1, 21))
+            await pilot.resize_terminal(80, 24)
+            await pilot.press("pagedown")
+            await pilot.pause()
+            assert "Studio20" not in visible(terminal) or "Studio06" in visible(
+                terminal
+            )
+            await pilot.press("pageup", "down", "enter")
+            assert "Studio19" in visible(terminal)
+            await pilot.press("escape")
             await pilot.press(*"studio17")
             assert "Studio17" in visible(terminal)
             assert "Studio18" not in visible(terminal)
@@ -166,7 +178,7 @@ def test_query_names_and_add_custom_header(client, edge_requests, caplog):
             assert "浏览器扩展 12345678" in output
             assert "Reader " in output and "Reader/2.3" not in output
             assert "INFO" not in output
-            await pilot.press(*"/sources --edit reader", "enter", "enter")
+            await pilot.press("f3", *"reader", "enter")
             await pilot.press(
                 *(["tab"] * 6), *'{ X-Device = "A" }', "ctrl+s", "escape", "escape"
             )
@@ -213,3 +225,39 @@ def test_unregister_checks_unsaved_changes(client, tmp_path):
             assert "sources" not in path.read_text("utf8")
 
     asyncio.run(run())
+
+
+def test_manage_source_with_mouse(client, tmp_path):
+    path = tmp_path / "voxrelay.toml"
+    path.write_text('[[sources]]\nname = "Reader"\nmethod = "GET"\n', encoding="utf8")
+
+    async def run(size):
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=size) as pilot:
+
+            async def click(text):
+                for y, row in enumerate(visible(terminal).splitlines()):
+                    if text in row:
+                        await pilot.click(offset=(cell_len(row.split(text)[0]), y))
+                        await pilot.pause()
+                        return
+                raise AssertionError(visible(terminal))
+
+            await pilot.press("f3")
+            assert "跟随默认（当前为「默认」）" in visible(terminal)
+            await click("Reader")
+            form = visible(terminal)
+            assert (
+                form.index("来源名称")
+                < form.index("使用的规则集")
+                < form.index("匹配条件")
+            )
+            await pilot.press("end", "x")
+            assert "未保存" in visible(terminal)
+            await click(" 保存 ")
+            assert "Readerx" in path.read_text("utf8")
+            await click("返回")
+            assert "来源管理" in visible(terminal)
+
+    asyncio.run(run((80, 24)))
+    asyncio.run(run((120, 30)))

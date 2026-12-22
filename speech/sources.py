@@ -1,6 +1,7 @@
 import logging
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from threading import Lock
 
 from werkzeug.datastructures import Headers
@@ -66,9 +67,16 @@ def match_source(
 READ_ALOUD_ORIGIN = "chrome-extension://hdhinadidafjejdhmfkjgnolgimiaplp"
 
 
+@dataclass(frozen=True)
+class RecentClient:
+    source: Source
+    method: str
+    seen: datetime
+
+
 class RecentClients:
     def __init__(self) -> None:
-        self._entries: deque[Source] = deque(maxlen=20)
+        self._entries: deque[RecentClient] = deque(maxlen=20)
         self._lock = Lock()
         self._number = 0
 
@@ -94,7 +102,7 @@ class RecentClients:
                 entry = Source(
                     name, method=method, origin=origin, product=product or None
                 )
-            self._entries.appendleft(entry)
+            self._entries.appendleft(RecentClient(entry, method, datetime.now()))
             if origin == READ_ALOUD_ORIGIN:
                 return name
             return (
@@ -104,6 +112,6 @@ class RecentClients:
                 or name
             )
 
-    def snapshot(self) -> tuple[Source, ...]:
+    def snapshot(self) -> tuple[RecentClient, ...]:
         with self._lock:
             return tuple(self._entries)

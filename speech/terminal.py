@@ -1,17 +1,21 @@
 import json
 import logging
+from collections import deque
 from datetime import datetime
 from typing import ClassVar
 
 from flask import Flask
 from flask.logging import default_handler
 from rich.text import Text
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
+from textual.containers import Horizontal
 from textual.message import Message
-from textual.widgets import Input, RichLog, Static
+from textual.widgets import Input, OptionList, RichLog, Static
 
 from speech.config import ConfigStore
+from speech.controls import MANAGEMENT_CSS, show_panel
 from speech.editor import RuleEditor, RuleList, rule_summaries
 from speech.preview import Preview, preview
 from speech.source_screen import SourceEditor, SourceScreen, source_summaries
@@ -37,23 +41,94 @@ class TerminalHandler(logging.Handler):
 COMMANDS = {
     "/help": "查看命令",
     "/status": "查看服务状态",
-    "/rules": "[关键词] 查询规则集 · /rules --edit 管理",
+    "/rules": "[关键词] 查询规则集",
     "/try": "预览 /try [--play] <规则集> <文本> · 加 --play 试听",
-    "/sources": "[关键词] 查询来源 · /sources --edit [关键词] 管理",
+    "/sources": "[关键词] 查询来源",
     "/quit": "退出 VoxRelay",
 }
+
+
+class Transcript(RichLog, can_focus=False):
+    """Keep the visible page anchored while the user reads older entries."""
+
+    def __init__(self, status: Static):
+        super().__init__(wrap=True, min_width=1, max_lines=5000, auto_scroll=False)
+        self.entries: deque[Text] = deque(maxlen=self.max_lines)
+        self.render_width = 0
+        self.status = status
+        self.follow = True
+        self.unread = 0
+
+    def show_status(self) -> None:
+        self.status.update(
+            f"[@click=app.latest]↓ {self.unread} 条新日志   Ctrl+End 返回最新[/]"
+            if self.unread
+            else "127.0.0.1:1234"
+        )
+
+    def append_line(self, text: Text, *, log: bool = False) -> None:
+        self.entries.append(text)
+        self.write(text, width=self.render_width or None)
+        if self.follow:
+            self.navigate(self.max_scroll_y)
+        elif log:
+            self.unread += 1
+            self.show_status()
+
+    def navigate(self, y: float) -> None:
+        self.scroll_to(y=y, animate=False, immediate=True, force=True)
+        self.follow = self.scroll_y >= self.max_scroll_y
+        if self.follow and self.unread:
+            self.unread = 0
+            self.show_status()
+
+    def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
+        event.prevent_default()
+        self.navigate(self.scroll_y - 3)
+
+    def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
+        event.prevent_default()
+        self.navigate(self.scroll_y + 3)
+
+    def on_resize(self, event: events.Resize) -> None:
+        # RichLog caches rendered lines at their original width.
+        if event.size.width and self.render_width != event.size.width:
+            position = self.scroll_y
+            self.render_width = event.size.width
+            self.clear()
+            for text in self.entries:
+                self.write(text, width=self.render_width)
+            if not self.follow:
+                self.navigate(position)
+        if self.follow or self.scroll_y >= self.max_scroll_y:
+            self.navigate(self.max_scroll_y)
+
+
+class Suggestions(OptionList, can_focus=False):
+    DEFAULT_CSS = """
+    Suggestions { height: auto; max-height: 7; border: none; padding: 0; }
+    Suggestions > .option-list--option-highlighted { background: $boost; text-style: bold; }
+    """
 
 
 class CommandLine(Input):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("up", "recall(-1)", "上一条"),
         ("down", "recall(1)", "下一条"),
+        ("escape", "hide_matches", "收起"),
         ("tab", "complete", "补全"),
+        ("pageup", "app.page(-1)", "上一页"),
+        ("pagedown", "app.page(1)", "下一页"),
+        ("ctrl+home", "app.earliest", "最早"),
+        ("ctrl+end", "app.latest", "最新"),
     ]
 
     def __init__(self, store: ConfigStore) -> None:
         self.store = store
-        super().__init__(placeholder="/help 查看命令 · Tab 补全 · ↑↓ 历史")
+        super().__init__(placeholder="输入 / 查看命令", select_on_focus=False)
+        self.menu = Suggestions()
+        self.menu.display = False
+        self.matches: list[str] = []
         self.history: list[str] = []
         self.position = 0
         self.draft = ""
@@ -66,38 +141,76 @@ class CommandLine(Input):
         self.value = ""
 
     def action_recall(self, offset: int) -> None:
+        if self.menu.display:
+            if offset < 0:
+                self.menu.action_cursor_up()
+            else:
+                self.menu.action_cursor_down()
+            return
         if self.position == len(self.history):
             self.draft = self.value
         self.position = min(len(self.history), max(0, self.position + offset))
-        self.value = (
+        self.insert_choice(
             self.history[self.position]
             if self.position < len(self.history)
             else self.draft
         )
-        self.cursor_position = len(self.value)
+
+    def insert_choice(self, value: str) -> None:
+        self.action_hide_matches()
+        with self.prevent(Input.Changed):
+            self.value = value
+        self.cursor_position = len(value)
+
+    def action_hide_matches(self) -> None:
+        self.menu.display = False
+
+    def candidates(self) -> list[str]:
+        if not self.value.startswith("/"):
+            return []
+        if not self.value.startswith("/try "):
+            return [
+                name
+                for name in COMMANDS
+                if name.startswith(self.value) and name != self.value
+            ]
+        play = "/try --play "
+        prefix = play if self.value.startswith(play) else "/try "
+        matches = [play] if play.startswith(self.value) and prefix != play else []
+        for name in self.store.load().rulesets:
+            quoted = json.dumps(name, ensure_ascii=False)
+            if (prefix + name).startswith(self.value) or (prefix + quoted).startswith(
+                self.value
+            ):
+                token = (
+                    quoted
+                    if " " in name or name.startswith('"') or name == "--play"
+                    else name
+                )
+                matches.append(prefix + token + " ")
+        return matches
+
+    def on_input_changed(self) -> None:
+        self.matches = self.candidates()
+        self.menu.display = bool(self.matches)
+        if self.matches:
+            self.menu.clear_options().add_options(
+                Text(f"{choice:<12} {COMMANDS.get(choice, '')}")
+                for choice in self.matches
+            )
+            self.menu.highlighted = 0
 
     def action_complete(self) -> None:
-        matches = [name for name in COMMANDS if name.startswith(self.value)]
-        if self.value.startswith("/try "):
-            play = "/try --play "
-            prefix = play if self.value.startswith(play) else "/try "
-            matches = [play] if play.startswith(self.value) and prefix != play else []
-            for name in self.store.load().rulesets:
-                quoted = json.dumps(name, ensure_ascii=False)
-                if (prefix + name).startswith(self.value) or (
-                    prefix + quoted
-                ).startswith(self.value):
-                    token = (
-                        quoted
-                        if " " in name or name.startswith('"') or name == "--play"
-                        else name
-                    )
-                    matches.append(prefix + token + " ")
-            if len(matches) != 1:
-                return
-        if matches:
-            self.value = matches[0]
-            self.cursor_position = len(self.value)
+        if self.menu.display:
+            self.insert_choice(self.matches[self.menu.highlighted or 0])
+        else:
+            self.on_input_changed()
+
+    async def action_submit(self) -> None:
+        if self.menu.display:
+            self.action_complete()
+        else:
+            await super().action_submit()
 
 
 class VoxRelay(App[None]):
@@ -106,22 +219,66 @@ class VoxRelay(App[None]):
         Binding("f4", "rules", "规则集管理", key_display="F4", priority=True),
     ]
 
+    async def on_event(self, event: events.Event) -> None:
+        # Textual reserves printable keys for focused inputs before checking bindings.
+        if (
+            isinstance(event, events.Key)
+            and not event.is_forwarded
+            and event.character == "?"
+            and not self.screen.is_modal
+            and (not isinstance(self.focused, Input) or not self.focused.value)
+        ):
+            self.action_shortcuts()
+            return
+        await super().on_event(event)
+
+    def action_command_palette(self) -> None:
+        show_panel(self)
+
+    def action_shortcuts(self) -> None:
+        show_panel(self, help_only=True)
+
+    def action_page(self, direction: int) -> None:
+        self.records.navigate(
+            self.records.scroll_y + direction * self.records.size.height
+        )
+
+    def action_earliest(self) -> None:
+        self.records.navigate(0)
+
+    def action_latest(self) -> None:
+        self.records.navigate(self.records.max_scroll_y)
+
     async def action_quit(self) -> None:
         if isinstance(self.screen, (RuleEditor, SourceEditor)):
             self.screen.action_leave(quit_app=True)
         elif not self.screen.is_modal:
             await super().action_quit()
 
-    def action_sources(self, keyword: str = "") -> None:
+    def action_sources(self) -> None:
         if self.screen is self.screen_stack[0]:
-            self.push_screen(SourceScreen(self.api, keyword))
+            self.push_screen(SourceScreen(self.api))
 
     def action_rules(self) -> None:
         if self.screen is self.screen_stack[0]:
             self.push_screen(RuleList(self.api.config["CONFIG_STORE"]))
 
     AUTO_FOCUS = "CommandLine"
-    CSS = "RichLog { height: 1fr; } #shortcuts { height: 1; background: $panel; }"
+    CSS = (
+        MANAGEMENT_CSS
+        + """
+    Transcript { height: 1fr; scrollbar-size: 0 0; background: $background; overflow-x: hidden; }
+    #prompt { height: 2; border-top: solid $surface-lighten-2; }
+    #prompt Static { width: 2; }
+    CommandLine, CommandLine:focus {
+        height: 1; width: 1fr; background: $background; border: none;
+        padding: 0; margin: 0; background-tint: transparent;
+    }
+    #footer { height: 1; color: $text-muted; }
+    #shortcuts { width: auto; }
+    #status { width: 1fr; text-align: right; }
+    """
+    )
 
     def __init__(self, api: Flask, *, debug: bool = False, color: bool = True) -> None:
         super().__init__()
@@ -131,16 +288,27 @@ class VoxRelay(App[None]):
         self.handler = TerminalHandler(self)
 
     def compose(self) -> ComposeResult:
-        self.records = RichLog(wrap=True, min_width=1, max_lines=5000)
+        status = Static("127.0.0.1:1234", id="status")
+        self.records = Transcript(status)
         yield self.records
-        yield CommandLine(self.api.config["CONFIG_STORE"])
-        yield Static(
-            "  [@click=app.sources]F3 来源管理[/]    [@click=app.rules]F4 规则集管理[/]",
-            id="shortcuts",
-        )
+        self.command = CommandLine(self.api.config["CONFIG_STORE"])
+        yield self.command.menu
+        with Horizontal(id="prompt"):
+            yield Static("❯")
+            yield self.command
+        with Horizontal(id="footer"):
+            yield Static(
+                "[@click=app.shortcuts]? 快捷键[/]   [@click=app.command_palette]Ctrl+P 操作面板[/]",
+                id="shortcuts",
+            )
+            yield status
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list is self.command.menu:
+            self.command.insert_choice(self.command.matches[event.option_index])
 
     def output(self, line: str) -> None:
-        self.records.write(Text(line.replace("\r", r"\r").replace("\n", r"\n")))
+        self.records.append_line(Text(line.replace("\r", r"\r").replace("\n", r"\n")))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if not isinstance(event.input, CommandLine):
@@ -150,28 +318,22 @@ class VoxRelay(App[None]):
             command = command.rstrip()
         if not command:
             event.input.value = ""
-            self.output("")
+            self.output("❯")
             return
-        self.output(f"> {command}")
+        self.output(f"❯ {command}")
         event.input.remember(command)
         if command == "/quit":
             self.exit()
         elif command.split()[0] == "/sources":
             query = command.removeprefix("/sources").strip()
-            if query.split(maxsplit=1)[:1] == ["--edit"]:
-                self.action_sources(query.removeprefix("--edit").strip())
-            else:
-                rows_found = source_summaries(self.api, query)
-                for label, _, registered in rows_found:
-                    self.output(f"{'已登记' if registered else '最近'} {label}")
-                if not rows_found:
-                    self.output("没有匹配的来源或最近见过的客户端")
+            rows_found = source_summaries(self.api, query)
+            for label, _, registered in rows_found:
+                self.output(f"{'已登记' if registered else '最近'} {label}")
+            if not rows_found:
+                self.output("没有匹配的来源或最近见过的客户端")
         elif command == "/status":
             self.output("VoxRelay 正在运行")
         elif command.split(maxsplit=1)[0] == "/rules":
-            if command.split() == ["/rules", "--edit"]:
-                self.action_rules()
-                return
             rows = rule_summaries(
                 self.api.config["CONFIG_STORE"].load(), command.removeprefix("/rules")
             )
@@ -240,9 +402,10 @@ class VoxRelay(App[None]):
         time = datetime.fromtimestamp(record.created).strftime("%H:%M:%S")
         message = record.getMessage().replace("\r", r"\r").replace("\n", r"\n")
         level = "WARN" if record.levelno == logging.WARNING else record.levelname
-        self.records.write(
+        self.records.append_line(
             Text(
                 f"{time} {level} {message}",
                 style=LOG_COLORS.get(level, "") if self.log_color else "",
-            )
+            ),
+            log=True,
         )

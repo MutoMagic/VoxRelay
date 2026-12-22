@@ -188,6 +188,7 @@ def test_copy_cycle_requires_expansion(client: FlaskClient, tmp_path: Path) -> N
             )
             assert "循环引用" in visible(terminal)
             await pilot.press("space", "enter")
+            await pilot.pause()
             assert visible(terminal).count("字面替换 '甲'") == 2
 
     asyncio.run(run())

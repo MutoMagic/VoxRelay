@@ -7,59 +7,82 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import BindingType
 from textual.containers import Horizontal, VerticalScroll
-from textual.screen import Screen
 from textual.widgets import Input, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from speech.config import ConfigStore
+from speech.controls import LIST_NAVIGATION, ActionButton, ManagementScreen
 from speech.editor import LeaveDialog
 from speech.sources import Source
+
+PANEL_LINKS = (
+    "[@click=app.shortcuts]? 快捷键[/]  [@click=app.command_palette]Ctrl+P 操作面板[/]"
+)
 
 
 def source_summaries(api: Flask, keyword: str) -> list[tuple[str, Source, bool]]:
     settings = api.config["CONFIG_STORE"].load()
     recent = api.extensions["recent_clients"].snapshot()
-    rows = []
-    for registered, entries in ((True, settings.sources), (False, recent)):
-        for index, source in enumerate(entries, 1):
-            action = (source.ruleset or "跟随默认") if registered else "登记为来源"
-            label = "  ".join(
-                x
-                for x in (
-                    source.name,
-                    action,
-                    source.method,
-                    source.product if source.product != source.name else "",
-                    source.origin,
-                )
-                if x
-            )
-            if keyword.strip().casefold() in label.casefold():
-                rows.append((f"{index}. {label}", source, registered))
+    rows: list[tuple[str, Source, bool]] = []
+    query = keyword.strip().casefold()
+
+    def add(index: int, source: Source, registered: bool, detail: str) -> None:
+        features = [
+            value for value in (source.method, source.product, source.origin) if value
+        ]
+        features.extend(key for key, _ in source.headers)
+        if not features:
+            features.append("仅按来源名称")
+        if query not in "  ".join([source.name, *features, detail]).casefold():
+            return
+        summary = " · ".join(features[:3])
+        if len(features) > 3:
+            summary += f" · 另 {len(features) - 3} 项"
+        label = f"{index}. {source.name}  {summary}  {detail}"
+        rows.append((label, source, registered))
+
+    for index, source in enumerate(settings.sources, 1):
+        binding = source.ruleset or f"跟随默认（当前为「{settings.default}」）"
+        add(index, source, True, binding)
+    for index, entry in enumerate(recent, 1):
+        method = "" if entry.source.method else entry.method + "  "
+        add(index, entry.source, False, f"{method}{entry.seen:%H:%M:%S}  登记为来源")
     return rows
 
 
-class SourceScreen(Screen[None]):
+class SourceScreen(ManagementScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "返回"),
         ("f5", "refresh_clients", "刷新"),
+        *LIST_NAVIGATION,
     ]
     AUTO_FOCUS = "Input"
-    DEFAULT_CSS = (
-        "SourceScreen Static { height: auto; background: $boost; padding: 0 1; }"
-    )
+    DEFAULT_CSS = """
+    SourceScreen OptionList { height: 1fr; }
+    SourceScreen Horizontal { height: 1; }
+    """
 
-    def __init__(self, api: Flask, keyword: str = "") -> None:
+    def __init__(self, api: Flask) -> None:
         super().__init__()
         self.store: ConfigStore = api.config["CONFIG_STORE"]
         self.api = api
-        self.search = Input(keyword, placeholder="按名称、规则集或请求特征筛选")
+        self.search = Input(placeholder="按名称、规则集或请求特征筛选")
         self.listing = OptionList()
 
     def compose(self) -> ComposeResult:
-        yield Static("来源管理  ·  Tab 选择  ·  Enter 打开  ·  F5 刷新  ·  Esc 返回")
+        yield Static("来源管理")
         yield self.search
         yield self.listing
+        with Horizontal():
+            yield ActionButton("刷新", "refresh_clients")
+            yield ActionButton("返回", "app.pop_screen")
+        yield Static(
+            "↑↓ 选择 Enter 打开 PgUp/PgDn 翻页 F5 刷新 Esc 返回  " + PANEL_LINKS,
+            classes="hint",
+        )
+
+    async def action_move(self, direction: str) -> None:
+        await self.listing.run_action(direction)
 
     def action_refresh_clients(self) -> None:
         self.refresh_list()
@@ -74,7 +97,10 @@ class SourceScreen(Screen[None]):
         self.listing.clear_options()
         self.rows: dict[int, tuple[Source, bool]] = {}
         rows = source_summaries(self.api, self.search.value)
-        for title, registered in (("已登记来源", True), ("最近见过的客户端", False)):
+        for title, registered in (
+            ("已登记来源  ·  匹配条件  ·  使用的规则集", True),
+            ("最近见过的客户端  ·  请求特征  ·  最近请求时间", False),
+        ):
             self.listing.add_option(Option(title, disabled=True))
             for label, source, saved in rows:
                 if saved == registered:
@@ -90,7 +116,7 @@ class SourceScreen(Screen[None]):
         self.app.push_screen(SourceEditor(self.store, source, new=not registered))
 
 
-class SourceEditor(Screen[None]):
+class SourceEditor(ManagementScreen):
     AUTO_FOCUS = "Input"
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "leave", "返回"),
@@ -100,7 +126,8 @@ class SourceEditor(Screen[None]):
     DEFAULT_CSS = """
     SourceEditor Horizontal { height: 3; }
     SourceEditor Input, SourceEditor Select { width: 1fr; }
-    SourceEditor Static { background: $boost; padding: 0 1; }
+    SourceEditor .actions { height: 1; }
+    SourceEditor .danger { margin-left: 5; }
     """
 
     def __init__(
@@ -118,26 +145,28 @@ class SourceEditor(Screen[None]):
         )
 
     def compose(self) -> ComposeResult:
-        yield Static("来源设置 · Tab 切换 · Ctrl+S 保存 · F9 取消登记 · Esc 返回")
+        self.status = Static()
+        yield self.status
         with VerticalScroll():
-            with Horizontal():
-                self.title_input = Input(self.initial.name)
-                self.title_input.border_title = "来源名称"
-                yield self.title_input
-                self.binding = Select(
-                    [
-                        ("跟随默认", ""),
-                        *(
-                            (Text("固定 · " + name), name)
-                            for name in self.settings.rulesets
-                        ),
-                    ],
-                    allow_blank=False,
-                    value=self.initial.ruleset or "",
-                )
-                self.binding.border_title = "规则集"
-                yield self.binding
-            yield Static("条件留空即忽略，全部留空时仅按 X-VoxRelay-Source 名称匹配")
+            self.title_input = Input(self.initial.name)
+            self.title_input.border_title = "来源名称"
+            yield self.title_input
+            yield Static("使用的规则集")
+            self.binding = Select(
+                [
+                    (Text(f"跟随默认（当前为「{self.settings.default}」）"), ""),
+                    *(
+                        (Text("固定 · " + name), name)
+                        for name in self.settings.rulesets
+                    ),
+                ],
+                allow_blank=False,
+                value=self.initial.ruleset or "",
+            )
+            yield self.binding
+            yield Static(
+                "匹配条件 · 留空即忽略，全部留空时仅按 X-VoxRelay-Source 名称匹配"
+            )
             with Horizontal():
                 self.priority = Input(str(self.position), type="integer")
                 self.priority.border_title = "同等条件时的顺序（从 1 开始）"
@@ -158,6 +187,44 @@ class SourceEditor(Screen[None]):
             )
             self.headers_input.border_title = "其他请求头（TOML）"
             yield self.headers_input
+        with Horizontal(classes="actions"):
+            yield ActionButton("保存", "save")
+            yield ActionButton("返回", "leave")
+            self.unregister = ActionButton("取消登记", "unregister", danger=True)
+            yield self.unregister
+        self.hint = Static(classes="hint")
+        yield self.hint
+
+    def has_changes(self) -> bool:
+        try:
+            return self.draft() != (self.initial, self.position)
+        except (ValueError, tomlkit.exceptions.TOMLKitError):
+            return True
+
+    def update_status(self) -> None:
+        label = "登记为来源" if not self.original else "来源设置"
+        self.status.update(
+            label + ("  ·  未保存" if not self.original or self.has_changes() else "")
+        )
+
+    def on_mount(self) -> None:
+        self.refresh_actions()
+
+    def refresh_actions(self) -> None:
+        self.unregister.display = self.original is not None
+        self.hint.update(
+            "Tab 切换 · Ctrl+S 保存 · Esc 返回"
+            + (" · F9 取消登记" if self.original else "")
+            + "  "
+            + PANEL_LINKS
+        )
+        self.update_status()
+
+    def on_input_changed(self) -> None:
+        self.update_status()
+
+    def on_select_changed(self) -> None:
+        self.update_status()
 
     def draft(self) -> tuple[Source, int]:
         headers = tomlkit.parse(
@@ -203,11 +270,17 @@ class SourceEditor(Screen[None]):
         if not remove:
             self.original = self.initial = item
             self.position = position
+            self.refresh_actions()
         return True
 
     def action_save(self) -> None:
         if self.persist():
             self.notify("已保存")
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "unregister":
+            return self.original is not None
+        return super().check_action(action, parameters)
 
     def action_unregister(self) -> None:
         if self.original:
@@ -223,11 +296,7 @@ class SourceEditor(Screen[None]):
                 else:
                     self.dismiss()
 
-        try:
-            unchanged = self.draft() == (self.initial, self.position)
-        except (ValueError, tomlkit.exceptions.TOMLKitError):
-            unchanged = False
-        if unchanged:
-            leave("discard")
-        else:
+        if self.has_changes():
             self.app.push_screen(LeaveDialog(), leave)
+        else:
+            leave("discard")

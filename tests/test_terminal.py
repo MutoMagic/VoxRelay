@@ -3,6 +3,7 @@ import re
 
 from flask.testing import FlaskClient
 from terminal_helpers import visible
+from textual.events import MouseScrollDown, MouseScrollUp
 from textual.widgets import RichLog
 
 from app import app
@@ -134,13 +135,14 @@ def test_management_keys_after_help(client: FlaskClient) -> None:
         terminal = VoxRelay(app)
         async with terminal.run_test() as pilot:
             await pilot.press(*"/help", "enter")
-            for key, title in [("f3", "最近见过的客户端"), ("f4", "规则集 · Tab")]:
+            for key, title in [("f3", "最近见过的客户端"), ("f4", "未设置")]:
                 await pilot.press(key)
                 await pilot.pause()
                 assert title in visible(terminal)
                 await pilot.press("escape")
             assert "INFO" not in visible_log(terminal)
             assert "F3" not in visible_log(terminal)
+            assert "--edit" not in visible_log(terminal)
             assert "F4" not in visible_log(terminal)
 
     asyncio.run(run())
@@ -155,35 +157,164 @@ def test_blank_lines_and_command_echo() -> None:
             )
             await pilot.pause()
             assert visible_log(terminal).splitlines()[:6] == [
-                "> /status",
+                "❯ /status",
                 "VoxRelay 正在运行",
-                "",
-                "",
-                "> /status",
+                "❯",
+                "❯",
+                "❯ /status",
                 "VoxRelay 正在运行",
             ]
 
     asyncio.run(run())
 
 
-def test_management_without_function_keys(client: FlaskClient) -> None:
-
+def test_scrolling_preserves_draft_and_counts_only_new_records() -> None:
     async def run() -> None:
         terminal = VoxRelay(app)
-        async with terminal.run_test() as pilot:
-            assert "F3" in visible(terminal) and "F4" in visible(terminal)
-            for command, title in [
-                ("/rules --edit", "规则集 · Tab"),
-                ("/sources --edit", "最近见过的客户端"),
-            ]:
-                await pilot.press(*command, "enter")
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            for index in range(70):
+                app.logger.info("消息 %02d", index)
+            await pilot.pause()
+            assert "消息 69" in visible_log(terminal)
+            await pilot.press(*"abc", "left", "pageup")
+            await pilot.pause()
+            earlier = visible_log(terminal)
+            assert "消息 69" not in earlier
+            await pilot.click(RichLog, offset=(5, 2))
+            await pilot.press("x")
+            app.logger.info("第一条")
+            app.logger.info("第二条")
+            await pilot.pause()
+            assert visible_log(terminal) == earlier
+            assert "2 条新日志" in visible(terminal)
+            assert "abxc" in visible(terminal)
+            await pilot.press("ctrl+home")
+            assert "消息 00" in visible_log(terminal)
+            await pilot.press("ctrl+end")
+            await pilot.pause()
+            assert "第二条" in visible_log(terminal)
+            assert "条新日志" not in visible(terminal)
+            await pilot.press("home", "z", "end", "y")
+            assert "zabxcy" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_completion_picker_and_history(client: FlaskClient) -> None:
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(120, 30)) as pilot:
+            await pilot.press("slash")
+            assert "查看服务状态" in visible(terminal)
+            await pilot.press("down", "enter")
+            assert "❯ /status" not in visible_log(terminal)
+            await pilot.press("enter", "slash", "t", "tab", "space", "弹")
+            assert "/try 弹幕" in visible(terminal)
+            await pilot.press("enter", "a", "question_mark", "enter")
+            assert "❯ /try 弹幕 a?" in visible_log(terminal)
+            await pilot.press("slash", "escape")
+            assert "查看服务状态" not in visible(terminal)
+            await pilot.press("up", "down", "h", "tab", "enter")
+            assert "❯ /help" in visible_log(terminal)
+
+    asyncio.run(run())
+
+
+def test_management_resize_preserves_drafts_and_service(
+    client: FlaskClient, edge_requests: list
+) -> None:
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(120, 30)) as pilot:
+            await pilot.press("a", "b", "left", "f4", "enter", *"+16%")
+            await pilot.resize_terminal(48, 12)
+            await pilot.pause()
+            assert "48×12" in visible(terminal)
+            response = await asyncio.to_thread(
+                client.get, "/v1/audio/speech?input=test"
+            )
+            assert response.status_code == 200
+            assert edge_requests[-1][-1] == "+0%"
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            assert "+16%" in visible(terminal) and "48×12" not in visible(terminal)
+            await pilot.press("escape", "down", "enter", "escape", "z")
+            await pilot.pause()
+            assert "❯ azb" in visible(terminal)
+            assert "INFO" in visible_log(terminal)
+
+    asyncio.run(run())
+
+
+def test_wheel_and_click_return_to_live_log() -> None:
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            for i in range(50):
+                app.logger.info("记录 %02d", i)
+            await pilot.pause()
+            log = terminal.query_one(RichLog)
+            for method in ("click", "wheel", "pagedown"):
+                log.post_message(
+                    MouseScrollUp(log, 4, 1, 0, -1, 0, False, False, False)
+                )
                 await pilot.pause()
-                assert title in visible(terminal)
-                await pilot.press("escape")
-            for column, title in [(3, "最近见过的客户端"), (18, "规则集 · Tab")]:
-                await pilot.click("#shortcuts", offset=(column, 0))
+                before = visible_log(terminal)
+                app.logger.info("收到 %s", method)
                 await pilot.pause()
-                assert title in visible(terminal)
-                await pilot.press("escape")
+                assert visible_log(terminal) == before
+                assert "↓ 1 条新日志" in visible(terminal)
+                if method == "click":
+                    await pilot.click("#status", offset=(40, 0))
+                elif method == "wheel":
+                    for _ in range(3):
+                        log.post_message(
+                            MouseScrollDown(log, 4, 1, 0, 1, 0, False, False, False)
+                        )
+                else:
+                    await pilot.press("pagedown")
+                await pilot.pause()
+                assert f"收到 {method}" in visible_log(terminal)
+                assert "127.0.0.1:1234" in visible(terminal)
+            await pilot.press("a")
+            assert "❯ a" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_mouse_completion_and_footer_panel(client: FlaskClient) -> None:
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("slash")
+            await pilot.hover("Suggestions", offset=(6, 1))
+            await pilot.click("Suggestions", offset=(6, 1))
+            await pilot.press("enter")
+            assert "VoxRelay 正在运行" in visible_log(terminal)
+            await pilot.click("#shortcuts", offset=(14, 0))
+            await pilot.pause()
+            assert "来源管理" in visible(terminal)
+            await pilot.press("enter")
+            await pilot.pause()
+            assert "最近见过的客户端" in visible(terminal)
+            await pilot.press("escape")
+            await pilot.click("#shortcuts", offset=(2, 0))
+            await pilot.pause()
+            assert "浏览命令历史" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_transcript_rewraps_when_window_narrows() -> None:
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(120, 30)) as pilot:
+            message = "0123456789" * 11
+            app.logger.info(message)
+            await pilot.pause()
+            for width in (60, 80, 120):
+                await pilot.resize_terminal(width, 24)
+                await pilot.pause()
+                assert message in "".join(visible_log(terminal).splitlines())
 
     asyncio.run(run())
