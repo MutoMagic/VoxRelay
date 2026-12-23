@@ -40,19 +40,22 @@ def test_search_click_and_context_help(client) -> None:
             assert "规则集管理" in visible(terminal)
             assert "PgUp/PgDn 翻页" not in visible(terminal)
             assert "关闭 ×" not in visible(terminal)
-            assert "返回最新" in visible(terminal)
+            assert "返回最新" not in visible(terminal)
             await pilot.press("规", "enter")
             await pilot.pause()
             assert "当前默认" in visible(terminal)
             await pilot.press("ctrl+p")
             await pilot.pause()
-            assert "新建" in visible(terminal) and "Ctrl+N" in visible(terminal)
-            assert "来源管理" not in visible(terminal)
+            assert "来源管理" in visible(terminal) and "Ctrl+N" not in visible(terminal)
+            await pilot.press("escape")
+            await pilot.click("PageHelp", offset=(1, 0))
+            await pilot.pause()
+            assert "本页操作" in visible(terminal) and "Ctrl+N" in visible(terminal)
             await pilot.press("escape", "escape", "z")
             assert terminal.query_one(Input).value == "azb"
             await pilot.press("ctrl+p")
             await pilot.pause()
-            await pilot.click(OptionList, offset=(28, 0))
+            await pilot.click(OptionList, offset=(28, 1))
             await pilot.pause()
             assert "最近见过的客户端" in visible(terminal)
 
@@ -100,5 +103,54 @@ def test_question_mark_is_local_to_steps(client):
             await pilot.pause()
             assert "Ctrl+↑" not in visible(terminal)
             assert "未保存" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_global_navigation_protects_draft_from_preview(client):
+    async def run(size):
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=size) as pilot:
+            await pilot.press("f4", "enter", "f6", "f9", "甲")
+            assert "草稿预览 · 默认" in visible(terminal)
+            assert "常用音色" not in visible(terminal)
+            await pilot.press("ctrl+p", "来", "enter")
+            await pilot.pause()
+            assert "尚有修改未保存" in visible(terminal)
+            panel = terminal.screen.query_one(".dialog")
+            assert abs(panel.region.y * 2 + panel.region.height - size[1]) <= 1
+            assert terminal.screen.styles.background.a >= 0.9
+            assert panel.styles.background.a == 1
+            await pilot.press("escape")
+            assert terminal.screen.query_one(Input).value == "甲"
+            await pilot.press("escape", "f9")
+            assert terminal.screen.query_one(Input).value == "甲"
+            await pilot.press("f3", "down", "enter")
+            await pilot.pause()
+            assert "最近见过的客户端" in visible(terminal)
+            assert "Ctrl+P" not in visible(terminal)
+            await pilot.press("ctrl+p", "控", "enter")
+            await pilot.pause()
+            assert terminal.focused is terminal.command
+
+    for size in ((80, 24), (120, 30)):
+        asyncio.run(run(size))
+
+
+def test_page_menu_opens_selected_source(client, tmp_path):
+    (tmp_path / "voxrelay.toml").write_text(
+        '[[sources]]\nname="First"\n[[sources]]\nname="Second"\n', encoding="utf8"
+    )
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("f3", "down")
+            await pilot.click("PageHelp", offset=(1, 0))
+            await pilot.pause()
+            assert "打开选中项" in visible(terminal)
+            await pilot.click(OptionList, offset=(4, 0))
+            await pilot.pause()
+            assert terminal.screen.query_one(Input).value == "Second"
 
     asyncio.run(run())

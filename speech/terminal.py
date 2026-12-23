@@ -1,11 +1,13 @@
 import json
 import logging
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
 
 from flask import Flask
 from flask.logging import default_handler
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
@@ -16,7 +18,7 @@ from textual.widgets import Input, OptionList, RichLog, Static
 
 from speech.config import ConfigStore
 from speech.controls import MANAGEMENT_CSS, show_panel
-from speech.editor import RuleEditor, RuleList, rule_summaries
+from speech.editor import LeaveDialog, RuleEditor, RuleList, rule_summaries
 from speech.preview import Preview, preview
 from speech.source_screen import SourceEditor, SourceScreen, source_summaries
 
@@ -38,13 +40,45 @@ class TerminalHandler(logging.Handler):
         self.terminal.post_message(LogEntry(record))
 
 
+@dataclass(frozen=True)
+class Command:
+    summary: str
+    arguments: tuple[tuple[str, str], ...] = ()
+    options: tuple[tuple[str, str], ...] = ()
+
+    def usage(self, name: str, width: int | None = None) -> str:
+        flags = [f"[{flag}]" for flag, _ in self.options]
+        args = [arg for arg, _ in self.arguments]
+        line = " ".join([name, *flags, *args])
+        if flags and width is not None and cell_len(line) > width:
+            return " ".join([name, "[选项]", *args])
+        return line
+
+    def help_lines(self, name: str) -> list[str]:
+        lines = [self.usage(name), "  " + self.summary]
+        for title, items in (("参数", self.arguments), ("选项", self.options)):
+            if items:
+                lines.extend(["", title])
+                lines.extend(f"  {key}    {description}" for key, description in items)
+        return lines
+
+
 COMMANDS = {
-    "/help": "查看命令",
-    "/status": "查看服务状态",
-    "/rules": "[关键词] 查询规则集",
-    "/try": "预览 /try [--play] <规则集> <文本> · 加 --play 试听",
-    "/sources": "[关键词] 查询来源",
-    "/quit": "退出 VoxRelay",
+    "/help": Command(
+        "查看命令", (("[命令]", "查看指定命令的详细帮助，例如 /help try"),)
+    ),
+    "/status": Command("查看服务状态"),
+    "/rules": Command("查询规则集", (("[关键词]", "按规则集名称筛选"),)),
+    "/try": Command(
+        "预览规则集处理效果",
+        (
+            ("<规则集>", "已保存的规则集名称，含空格时用双引号括起"),
+            ("<文本>", "要预览的文本"),
+        ),
+        (("--play", "合成并播放语音"),),
+    ),
+    "/sources": Command("查询来源", (("[关键词]", "按名称、规则集或请求特征筛选"),)),
+    "/quit": Command("退出 VoxRelay"),
 }
 
 
@@ -171,56 +205,86 @@ class CommandLine(Input):
     def action_hide_matches(self) -> None:
         self.menu.display = False
 
-    def candidates(self) -> list[str]:
-        if not self.value.startswith("/"):
+    def candidates(self) -> list[tuple[str, Text]]:
+        value = self.value
+        if not value.startswith("/"):
             return []
-        if not self.value.startswith("/try "):
+        if value.startswith("/help "):
+            query = value[6:].lstrip("/")
             return [
-                name
-                for name in COMMANDS
-                if name.startswith(self.value) and name != self.value
+                ("/help " + name[1:], Text(f"{name[1:]:12} {cmd.summary}"))
+                for name, cmd in COMMANDS.items()
+                if name[1:].startswith(query) and name[1:] != query
             ]
-        play = "/try --play "
-        prefix = play if self.value.startswith(play) else "/try "
-        matches = [play] if play.startswith(self.value) and prefix != play else []
+        if not value.startswith("/try "):
+            names = [name for name in COMMANDS if name.startswith(value)]
+            if len(names) == 1:
+                name = names[0]
+                cmd = COMMANDS[name]
+                usage = cmd.usage(name, min(68, self.app.size.width - 4))
+                return [(name, Text(f"{usage}\n  {cmd.summary}"))]
+            return [
+                (name, Text(f"{name:12} {COMMANDS[name].summary}")) for name in names
+            ]
+
+        prefix = "/try --play " if value.startswith("/try --play ") else "/try "
+        query = value[len(prefix) :].lstrip()
+        if query.startswith("-") and prefix == "/try ":
+            return [
+                (prefix + flag + " ", Text(f"{flag:12} {desc}"))
+                for flag, desc in COMMANDS["/try"].options
+                if flag.startswith(query)
+            ]
+        matches = []
         for name in self.store.load().rulesets:
             quoted = json.dumps(name, ensure_ascii=False)
-            if (prefix + name).startswith(self.value) or (prefix + quoted).startswith(
-                self.value
-            ):
-                token = (
-                    quoted
-                    if " " in name or name.startswith('"') or name == "--play"
-                    else name
-                )
-                matches.append(prefix + token + " ")
+            if name.startswith(query) or quoted.startswith(query):
+                token = quoted if " " in name or name.startswith(('"', "-")) else name
+                matches.append((prefix + token + " ", Text(token)))
         return matches
 
     def on_input_changed(self) -> None:
-        self.matches = self.candidates()
-        self.menu.display = bool(self.matches)
-        if self.matches:
-            labels = [
-                Text(f"{choice:<12} {COMMANDS.get(choice, '')}".rstrip())
-                for choice in self.matches
-            ]
+        choices = self.candidates()
+        self.matches = [choice for choice, _ in choices]
+        self.menu.display = bool(choices)
+        if choices:
+            labels = [label for _, label in choices]
             self.menu.styles.width = min(
-                72, max(label.cell_len for label in labels) + 4
+                72,
+                max(
+                    cell_len(line)
+                    for label in labels
+                    for line in label.plain.splitlines()
+                )
+                + 4,
             )
             self.menu.set_options(labels)
             self.menu.highlighted = 0
 
     def action_complete(self) -> None:
         if self.menu.display:
-            self.insert_choice(self.matches[self.menu.highlighted or 0])
+            choice = self.matches[self.menu.highlighted or 0]
+            self.choose(choice)
         else:
             self.on_input_changed()
 
+    def choose(self, choice: str) -> None:
+        if choice == "/try":
+            choice += " "
+        self.insert_choice(choice)
+        if choice.endswith(" "):
+            self.on_input_changed()
+
     async def action_submit(self) -> None:
-        if self.menu.display:
+        if self.menu.display and self.value not in COMMANDS:
             self.action_complete()
         else:
             await super().action_submit()
+
+
+class PanelShortcut(Static):
+    def on_click(self) -> None:
+        self.app.action_command_palette()
 
 
 class VoxRelay(App[None]):
@@ -249,19 +313,61 @@ class VoxRelay(App[None]):
     def action_latest(self) -> None:
         self.records.navigate(self.records.max_scroll_y)
 
+    def navigate(self, destination: str) -> None:
+        if self.screen.is_modal:
+            return
+        editor = next(
+            (
+                page
+                for page in reversed(self.screen_stack)
+                if isinstance(page, (RuleEditor, SourceEditor))
+            ),
+            None,
+        )
+
+        def finish(choice: str | None) -> None:
+            if choice == "save" and editor:
+                saved = (
+                    editor.action_save()
+                    if isinstance(editor, RuleEditor)
+                    else editor.persist()
+                )
+                if not saved:
+                    while self.screen is not editor:
+                        self.pop_screen()
+                    return
+            elif choice != "discard":
+                return
+            if destination == "quit":
+                self.exit()
+                return
+            while len(self.screen_stack) > 1:
+                if destination == "sources" and isinstance(self.screen, SourceScreen):
+                    return
+                if destination == "rules" and isinstance(self.screen, RuleList):
+                    return
+                self.pop_screen()
+            if destination == "sources":
+                self.push_screen(SourceScreen(self.api))
+            elif destination == "rules":
+                self.push_screen(RuleList(self.api.config["CONFIG_STORE"]))
+
+        if editor and editor.has_changes():
+            self.push_screen(LeaveDialog(), finish)
+        else:
+            finish("discard")
+
     async def action_quit(self) -> None:
-        if isinstance(self.screen, (RuleEditor, SourceEditor)):
-            self.screen.action_leave(quit_app=True)
-        elif not self.screen.is_modal:
-            await super().action_quit()
+        self.navigate("quit")
+
+    def action_console(self) -> None:
+        self.navigate("console")
 
     def action_sources(self) -> None:
-        if self.screen is self.screen_stack[0]:
-            self.push_screen(SourceScreen(self.api))
+        self.navigate("sources")
 
     def action_rules(self) -> None:
-        if self.screen is self.screen_stack[0]:
-            self.push_screen(RuleList(self.api.config["CONFIG_STORE"]))
+        self.navigate("rules")
 
     AUTO_FOCUS = "CommandLine"
     CSS = (
@@ -276,8 +382,9 @@ class VoxRelay(App[None]):
         padding: 0; margin: 0; background-tint: transparent;
     }
     #footer { height: 1; color: $text-muted; }
-    #shortcuts { width: auto; link-color: #7FC9DB; pointer: pointer; }
-    #shortcuts:hover, #status.unread:hover { text-style: underline; }
+    #shortcuts { width: auto; color: $text-muted; pointer: pointer; }
+    #shortcuts:hover { background: $surface-lighten-2; }
+    #status.unread:hover { text-style: underline; }
     #status.unread { link-color: $warning; pointer: pointer; }
     #status { width: 1fr; text-align: right; color: #94ADBD; }
     """
@@ -301,15 +408,15 @@ class VoxRelay(App[None]):
             yield Static("❯")
             yield self.command
         with Horizontal(id="footer"):
-            yield Static(
-                "[@click=app.command_palette]Ctrl+P [dim]操作面板[/][/]",
+            yield PanelShortcut(
+                Text.assemble(("Ctrl+P", "bold #ffffff"), " ", "操作面板"),
                 id="shortcuts",
             )
             yield status
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if event.option_list is self.command.menu:
-            self.command.insert_choice(self.command.matches[event.option_index])
+            self.command.choose(self.command.matches[event.option_index])
 
     def output(self, line: str) -> None:
         self.records.append_line(Text(line.replace("\r", r"\r").replace("\n", r"\n")))
@@ -364,7 +471,7 @@ class VoxRelay(App[None]):
             else:
                 name, _, text = args.partition(" ")
             if not text:
-                self.output("用法 /try [--play] <规则集> <文本>")
+                self.output("用法 " + COMMANDS["/try"].usage("/try"))
                 return
             if name not in settings.rulesets:
                 self.output(f"找不到规则集「{name}」。")
@@ -380,7 +487,14 @@ class VoxRelay(App[None]):
                 self.run_worker(lambda: self.play_preview(result), thread=True)
         elif command == "/help":
             for name, description in COMMANDS.items():
-                self.output(f"{name}  {description}")
+                self.output(f"{name}  {description.summary}")
+        elif command.startswith("/help "):
+            name = "/" + command[6:].strip().lstrip("/")
+            if name in COMMANDS:
+                for line in COMMANDS[name].help_lines(name):
+                    self.output(line)
+            else:
+                self.output("未知命令，请输入 /help 查看命令。")
         else:
             self.output("未知命令，请输入 /help 查看命令。")
 

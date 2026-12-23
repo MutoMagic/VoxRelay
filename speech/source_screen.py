@@ -10,7 +10,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Input, OptionList, Select, Static
 
 from speech.config import ConfigStore, Settings
-from speech.controls import LIST_NAVIGATION, PANEL_LINK, ActionButton, ManagementScreen
+from speech.controls import LIST_NAVIGATION, ActionButton, ManagementScreen, page_title
 from speech.editor import LeaveDialog
 from speech.sources import RecentClient, Source
 
@@ -119,16 +119,22 @@ class SourceScreen(ManagementScreen):
         self.active = self.registered
 
     def compose(self) -> ComposeResult:
-        yield Static("来源管理")
+        yield page_title("来源管理")
         yield self.search
         yield self.registered
         yield self.recent
         with Horizontal(classes="actions"):
             yield ActionButton("刷新", "refresh_clients")
             yield ActionButton("返回", "app.pop_screen")
-        yield Static(
-            "Enter 打开    F5 刷新    Esc 返回      " + PANEL_LINK, classes="hint"
-        )
+
+    def page_entries(self) -> list[tuple[str, str, str]]:
+        return [
+            ("打开选中项", "Enter", "open" if self.active.sources else ""),
+            *super().page_entries(),
+        ]
+
+    def action_open(self) -> None:
+        self.active.listing.action_select()
 
     async def action_move(self, direction: str) -> None:
         listing = self.active.listing
@@ -166,14 +172,23 @@ class SourceScreen(ManagementScreen):
         self.refresh_list()
 
     def refresh_list(self) -> None:
+        index = self.active.listing.highlighted
+        selected = (
+            self.active.sources[index]
+            if index is not None and self.active.sources
+            else None
+        )
         settings = self.store.load()
         recent = self.api.extensions["recent_clients"].snapshot()
         rows = source_summaries(settings, recent, self.search.value)
         self.registered.update_rows(rows, bool(settings.sources))
         self.recent.update_rows(rows, bool(recent))
-        self.select_section(
-            self.registered if self.registered.sources else self.recent, 0
-        )
+        if selected is not None and selected in self.active.sources:
+            self.select_section(self.active, self.active.sources.index(selected))
+        else:
+            self.select_section(
+                self.registered if self.registered.sources else self.recent, 0
+            )
 
     def on_input_submitted(self) -> None:
         self.active.listing.action_select()
@@ -220,7 +235,7 @@ class SourceEditor(ManagementScreen):
 
     def compose(self) -> ComposeResult:
         self.status = Static()
-        yield self.status
+        yield page_title(self.status)
         with VerticalScroll():
             self.title_input = Input(self.initial.name)
             self.title_input.border_title = "来源名称"
@@ -267,8 +282,6 @@ class SourceEditor(ManagementScreen):
             yield ActionButton("返回", "leave")
             self.unregister = ActionButton("取消登记", "unregister", danger=True)
             yield self.unregister
-        self.hint = Static(classes="hint")
-        yield self.hint
 
     def has_changes(self) -> bool:
         try:
@@ -287,7 +300,6 @@ class SourceEditor(ManagementScreen):
 
     def refresh_actions(self) -> None:
         self.unregister.display = self.original is not None
-        self.hint.update("Ctrl+S 保存    Esc 返回      " + PANEL_LINK)
         self.update_status()
 
     def on_input_changed(self) -> None:
@@ -356,15 +368,12 @@ class SourceEditor(ManagementScreen):
         if self.original:
             self.action_leave(unregister=True)
 
-    def action_leave(self, quit_app: bool = False, *, unregister: bool = False) -> None:
+    def action_leave(self, *, unregister: bool = False) -> None:
         def leave(choice: str | None) -> None:
             if choice == "discard" or (choice == "save" and self.persist()):
                 if unregister and not self.persist(remove=True):
                     return
-                if quit_app:
-                    self.app.exit()
-                else:
-                    self.dismiss()
+                self.dismiss()
 
         if self.has_changes():
             self.app.push_screen(LeaveDialog(), leave)

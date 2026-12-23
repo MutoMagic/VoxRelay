@@ -208,8 +208,8 @@ def test_completion_picker_and_history(client: FlaskClient) -> None:
             assert "查看服务状态" in visible(terminal)
             await pilot.press("down", "enter")
             assert "❯ /status" not in visible_log(terminal)
-            await pilot.press("enter", "slash", "t", "tab", "space", "弹")
-            assert "/try 弹幕" in visible(terminal)
+            await pilot.press("enter", "slash", "t", "tab", "弹")
+            assert "弹幕" in visible(terminal) and terminal.command.value == "/try 弹"
             await pilot.press("enter", "a", "question_mark", "enter")
             assert "❯ /try 弹幕 a?" in visible_log(terminal)
             await pilot.press("slash", "escape")
@@ -353,3 +353,35 @@ def test_completion_overlays_logs_without_moving_them():
 
     for size in [(80, 24), (120, 30)]:
         asyncio.run(run(size))
+
+
+def test_try_summary_options_and_detailed_help(client):
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("slash")
+            assert "--play" not in visible(terminal)
+            await pilot.press("t", "r")
+            await pilot.pause()
+            usage = "/try [--play] <规则集> <文本>"
+            assert usage in visible(terminal)
+            assert "预览规则集处理效果" in visible(terminal)
+            assert "合成并播放语音" not in visible(terminal)
+            await pilot.press("tab")
+            assert terminal.command.value == "/try "
+            assert "弹幕" in visible(terminal) and "--play" not in visible(terminal)
+            await pilot.press("minus")
+            assert "合成并播放语音" in visible(terminal) and "弹幕" not in visible(
+                terminal
+            )
+            await pilot.press("tab")
+            assert terminal.command.value == "/try --play "
+            assert "弹幕" in visible(terminal)
+            await pilot.press("弹", "tab")
+            assert not terminal.command.menu.display
+            await pilot.press("home", "ctrl+k", *"/help try", "enter")
+            await pilot.pause()
+            assert usage in visible_log(terminal)
+            assert "合成并播放语音" in visible_log(terminal)
+
+    asyncio.run(run())

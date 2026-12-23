@@ -208,7 +208,7 @@ def test_rule_actions_by_mouse(client, edge_requests):
             await click("preview(False)")
             assert "最终文本 · 甲" in visible(terminal)
             assert not edge_requests
-            await click("app.pop_screen")
+            await click("back")
             await click("leave")
             assert "合并空白" in visible(terminal)
 

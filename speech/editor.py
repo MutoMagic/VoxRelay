@@ -12,7 +12,7 @@ from textual.widgets import Checkbox, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from speech.config import ConfigStore, Settings
-from speech.controls import LIST_NAVIGATION, PANEL_LINK, ActionButton, ManagementScreen
+from speech.controls import LIST_NAVIGATION, ActionButton, ManagementScreen, page_title
 from speech.preview import Preview, preview
 from speech.rules import CollapseWhitespace, Reference, Replace, RuleSet, Step
 from speech.sources import Source
@@ -57,10 +57,11 @@ class DeleteDialog(ModalScreen[DeleteChoice]):
             self.choices = {"取消": "cancel", "确认删除": "delete"}
 
     def compose(self) -> ComposeResult:
-        yield Static(self.title_text, markup=False)
-        yield OptionList(*(Text(label) for label in self.choices))
-        yield ActionButton("返回", "app.pop_screen")
-        yield Static("Enter 选择 · Esc 返回", classes="hint")
+        with Vertical(classes="dialog"):
+            yield Static(self.title_text, markup=False)
+            yield OptionList(*(Text(label) for label in self.choices))
+            yield ActionButton("返回", "app.pop_screen")
+            yield Static("Enter 选择 · Esc 返回", classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(list(self.choices.values())[event.option_index])
@@ -157,7 +158,7 @@ class RuleList(ManagementScreen):
     """
 
     def compose(self) -> ComposeResult:
-        yield Static("规则集")
+        yield page_title("规则集")
         self.query_input = Input(placeholder="输入名称筛选或新建")
         self.names: list[str] = []
         self.options = OptionList()
@@ -168,11 +169,16 @@ class RuleList(ManagementScreen):
             ActionButton("新建", "new_rule"),
             ActionButton("返回", "app.pop_screen"),
             ActionButton("删除", "delete_rule", danger=True),
-        )
-        yield Static(
-            "Enter 编辑    Ctrl+N 新建    Esc 返回      " + PANEL_LINK,
-            classes="hint",
-        )
+        ).add_class("bottom-actions")
+
+    def page_entries(self) -> list[tuple[str, str, str]]:
+        return [
+            ("编辑选中项", "Enter", "open" if self.names else ""),
+            *super().page_entries(),
+        ]
+
+    def action_open(self) -> None:
+        self.options.action_select()
 
     async def action_move(self, direction: str) -> None:
         await self.options.run_action(direction)
@@ -276,12 +282,13 @@ class VoicePicker(ModalScreen[str]):
     AUTO_FOCUS = "OptionList"
 
     def compose(self) -> ComposeResult:
-        yield Static("常用音色")
-        yield OptionList(
-            *(f"{label}，{name}）" for name, label in VOICES.items()), "跟随全局"
-        )
-        yield ActionButton("返回", "app.pop_screen")
-        yield Static("↑↓ 选择 · Enter 确认 · Esc 返回手动输入", classes="hint")
+        with Vertical(classes="dialog"):
+            yield Static("常用音色")
+            yield OptionList(
+                *(f"{label}，{name}）" for name, label in VOICES.items()), "跟随全局"
+            )
+            yield ActionButton("返回", "app.pop_screen")
+            yield Static("↑↓ 选择 · Enter 确认 · Esc 返回手动输入", classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss([*VOICES, ""][event.option_index])
@@ -296,17 +303,18 @@ class ReplaceDialog(ModalScreen[Replace]):
         self.step = step
 
     def compose(self) -> ComposeResult:
-        yield Static("字面替换")
-        self.old = Input(self.step.old)
-        self.old.border_title = "查找"
-        self.new = Input(self.step.new)
-        self.new.border_title = "替换为（留空表示删除）"
-        yield self.old
-        yield self.new
-        yield toolbar(
-            ActionButton("确认", "confirm"), ActionButton("取消", "app.pop_screen")
-        )
-        yield Static("Enter 下一项 / 确认 · Esc 取消", classes="hint")
+        with Vertical(classes="dialog"):
+            yield Static("字面替换")
+            self.old = Input(self.step.old)
+            self.old.border_title = "查找"
+            self.new = Input(self.step.new)
+            self.new.border_title = "替换为（留空表示删除）"
+            yield self.old
+            yield self.new
+            yield toolbar(
+                ActionButton("确认", "confirm"), ActionButton("取消", "app.pop_screen")
+            )
+            yield Static("Enter 下一项 / 确认 · Esc 取消", classes="hint")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input is self.old and self.old.value:
@@ -337,10 +345,13 @@ class ImportMode(ModalScreen[str]):
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
 
     def compose(self) -> ComposeResult:
-        yield Static("从其他规则集导入")
-        yield OptionList("引用 · 只跟随对方的文本预处理", "复制 · 导入一份可编辑的副本")
-        yield ActionButton("返回", "app.pop_screen")
-        yield Static("↑↓ 选择 · Enter 确认 · Esc 返回", classes="hint")
+        with Vertical(classes="dialog"):
+            yield Static("从其他规则集导入")
+            yield OptionList(
+                "引用 · 只跟随对方的文本预处理", "复制 · 导入一份可编辑的副本"
+            )
+            yield ActionButton("返回", "app.pop_screen")
+            yield Static("↑↓ 选择 · Enter 确认 · Esc 返回", classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(("reference", "copy")[event.option_index])
@@ -366,11 +377,12 @@ class ImportPicker(ModalScreen[str]):
         return Option(Text(name))
 
     def compose(self) -> ComposeResult:
-        kind = "复制" if self.copying else "引用"
-        yield Static(f"选择{kind}目标")
-        yield OptionList(*(self.option(name) for name in self.names))
-        yield ActionButton("返回", "app.pop_screen")
-        yield Static("↑↓ 选择 · Enter 确认 · Esc 返回", classes="hint")
+        with Vertical(classes="dialog"):
+            kind = "复制" if self.copying else "引用"
+            yield Static(f"选择{kind}目标")
+            yield OptionList(*(self.option(name) for name in self.names))
+            yield ActionButton("返回", "app.pop_screen")
+            yield Static("↑↓ 选择 · Enter 确认 · Esc 返回", classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(self.names[event.option_index])
@@ -390,16 +402,17 @@ class CopyDialog(ModalScreen[bool]):
         self.note = Static()
 
     def compose(self) -> ComposeResult:
-        yield Static(
-            f"复制「{self.rule.name}」的预处理步骤",
-            markup=False,
-        )
-        yield self.keep
-        yield self.note
-        yield toolbar(
-            ActionButton("确认", "confirm"), ActionButton("取消", "app.pop_screen")
-        )
-        yield Static("空格切换 · Enter 确认 · Esc 取消", classes="hint")
+        with Vertical(classes="dialog"):
+            yield Static(
+                f"复制「{self.rule.name}」的预处理步骤",
+                markup=False,
+            )
+            yield self.keep
+            yield self.note
+            yield toolbar(
+                ActionButton("确认", "confirm"), ActionButton("取消", "app.pop_screen")
+            )
+            yield Static("空格切换 · Enter 确认 · Esc 取消", classes="hint")
 
     def on_mount(self) -> None:
         self.on_checkbox_changed()
@@ -414,14 +427,14 @@ class CopyDialog(ModalScreen[bool]):
             else "递归展开全部引用，副本完全独立。"
         )
         if not self.rule.references:
-            effect += "当前规则集没有内部引用。"
+            effect += "\n当前规则集没有内部引用。"
         self.note.update(effect)
 
     def action_confirm(self) -> None:
         self.dismiss(self.keep.value)
 
 
-class Impact(ModalScreen[None]):
+class Impact(ManagementScreen):
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "返回")]
 
     def __init__(self, settings: Settings, name: str):
@@ -442,10 +455,9 @@ class Impact(ModalScreen[None]):
         ]
 
     def compose(self) -> ComposeResult:
-        yield Static("影响范围")
+        yield page_title("影响范围")
         yield OptionList(*(Text(row) for row in self.rows))
         yield ActionButton("返回", "app.pop_screen")
-        yield Static("Esc 返回编辑", classes="hint")
 
 
 class LeaveDialog(ModalScreen[str]):
@@ -453,18 +465,19 @@ class LeaveDialog(ModalScreen[str]):
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
 
     def compose(self) -> ComposeResult:
-        yield Static("尚有修改未保存")
-        yield OptionList("取消", "放弃修改", "保存")
-        yield Static("↑↓ 选择 · Enter 确认 · Esc 取消", classes="hint")
+        with Vertical(classes="dialog"):
+            yield Static("尚有修改未保存")
+            yield OptionList("取消", "放弃修改", "保存")
+            yield Static("↑↓ 选择 · Enter 确认 · Esc 取消", classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(("cancel", "discard", "save")[event.option_index])
 
 
-class DraftPreview(ModalScreen[None]):
+class DraftPreview(ManagementScreen):
     AUTO_FOCUS = "Input"
     BINDINGS: ClassVar[list[BindingType]] = [
-        ("escape", "app.pop_screen", "返回"),
+        ("escape", "back", "返回"),
         ("f10", "preview(True)", "试听"),
     ]
 
@@ -475,19 +488,23 @@ class DraftPreview(ModalScreen[None]):
         self.sample = Input(text, placeholder="输入待播报文本")
 
     def compose(self) -> ComposeResult:
-        yield Static(
-            f"草稿「{self.rule.name}」",
-            markup=False,
-        )
+        yield page_title(f"草稿预览 · {self.rule.name}")
+        self.sample.border_title = "待播报文本"
         yield self.sample
-        self.output = RichLog(wrap=True, min_width=1)
-        yield self.output
         yield toolbar(
             ActionButton("静音预览", "preview(False)"),
             ActionButton("试听", "preview(True)"),
-            ActionButton("返回", "app.pop_screen"),
         )
-        yield Static("Enter 静音预览 · F10 试听 · Esc 返回编辑", classes="hint")
+        yield Static("处理结果")
+        self.output = RichLog(wrap=True, min_width=1)
+        yield self.output
+        yield ActionButton("返回编辑", "back")
+
+    def action_back(self) -> None:
+        self.dismiss()
+
+    def page_entries(self) -> list[tuple[str, str, str]]:
+        return [("静音预览", "Enter", "preview(False)"), *super().page_entries()]
 
     def on_input_submitted(self) -> None:
         self.action_preview(False)
@@ -548,18 +565,18 @@ class RuleEditor(ManagementScreen):
         ("ctrl+up", "move_step(-1)", "上移"),
         ("ctrl+down", "move_step(1)", "下移"),
         ("delete", "remove_step", "删除"),
-        ("f7", "voices", "音色"),
+        ("f7", "voices", "常用音色"),
         ("f9", "preview", "草稿预览"),
-        ("f8", "toggle_default", "默认"),
+        ("f8", "toggle_default", "设为默认"),
     ]
     DEFAULT_CSS = """
     RuleEditor Horizontal { height: 3; }
     RuleEditor OptionList { height: 1fr; }
     RuleEditor .danger { dock: right; }
     RuleEditor Checkbox { width: auto; margin-left: 2; }
-    RuleEditor #steps-title { margin-top: 1; text-style: bold; }
+    RuleEditor #steps-title { text-style: bold; }
     RuleEditor Input { width: 1fr; }
-    RuleEditor .heading { background: $boost; text-style: bold; }
+    RuleEditor .page-title { text-style: bold; }
     """
 
     def __init__(
@@ -580,11 +597,7 @@ class RuleEditor(ManagementScreen):
         self.is_default = settings.default == rule.name
 
     def compose(self) -> ComposeResult:
-        yield Static(
-            f"编辑「{self.rule.name}」",
-            markup=False,
-            classes="heading",
-        )
+        yield page_title(f"编辑「{self.rule.name}」")
         self.rate = Input(
             value=self.rule.rate or "", placeholder="如 +20%，留空跟随全局", id="rate"
         )
@@ -602,11 +615,13 @@ class RuleEditor(ManagementScreen):
         )
         self.voice.border_title = "音色"
         yield self.voice
-        yield toolbar(
+        voice_actions = toolbar(
             ActionButton("常用音色", "voices"),
             ActionButton("影响范围", "impact"),
             ActionButton("草稿预览", "preview"),
         )
+        voice_actions.id = "voice-actions"
+        yield voice_actions
         yield Static(
             "预处理步骤    [@click=screen.step_help][dim]? 步骤操作[/][/]",
             id="steps-title",
@@ -623,11 +638,22 @@ class RuleEditor(ManagementScreen):
         yield self.step_list
         self.status = Static("未保存" if self.saved is None else "", markup=False)
         yield self.status
-        yield toolbar(ActionButton("保存", "save"), ActionButton("返回", "leave"))
-        yield Static(
-            "Ctrl+S 保存    F9 预览    Esc 返回      " + PANEL_LINK,
-            classes="hint",
+        yield toolbar(
+            ActionButton("保存", "save"), ActionButton("返回", "leave")
+        ).add_class("bottom-actions")
+
+    def page_entries(self) -> list[tuple[str, str, str]]:
+        index = self.step_list.highlighted
+        editable = index is not None and isinstance(
+            self.steps[index], (Replace, Reference)
         )
+        return [
+            ("编辑选中步骤", "Enter", "edit_step" if editable else ""),
+            *super().page_entries(),
+        ]
+
+    def action_edit_step(self) -> None:
+        self.step_list.action_select()
 
     def action_step_help(self) -> None:
         self.app.push_screen(StepHelp())
@@ -788,14 +814,13 @@ class RuleEditor(ManagementScreen):
     def on_checkbox_changed(self) -> None:
         self.update_status()
 
-    def action_leave(self, quit_app: bool = False) -> None:
-        finish = self.app.exit if quit_app else self.dismiss
+    def action_leave(self) -> None:
         if not self.has_changes():
-            finish()
+            self.dismiss()
             return
 
         def resume(choice: str | None) -> None:
             if choice == "discard" or (choice == "save" and self.action_save()):
-                finish()
+                self.dismiss()
 
         self.app.push_screen(LeaveDialog(), resume)
