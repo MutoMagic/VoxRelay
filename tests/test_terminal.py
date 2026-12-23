@@ -291,16 +291,15 @@ def test_mouse_completion_and_footer_panel(client: FlaskClient) -> None:
             await pilot.click("Suggestions", offset=(6, 1))
             await pilot.press("enter")
             assert "VoxRelay 正在运行" in visible_log(terminal)
-            await pilot.click("#shortcuts", offset=(14, 0))
+            await pilot.click("#shortcuts", offset=(4, 0))
             await pilot.pause()
             assert "来源管理" in visible(terminal)
             await pilot.press("enter")
             await pilot.pause()
             assert "最近见过的客户端" in visible(terminal)
             await pilot.press("escape")
-            await pilot.click("#shortcuts", offset=(2, 0))
-            await pilot.pause()
-            assert "浏览命令历史" in visible(terminal)
+            await pilot.press("question_mark")
+            assert "❯ ?" in visible(terminal)
 
     asyncio.run(run())
 
@@ -318,3 +317,39 @@ def test_transcript_rewraps_when_window_narrows() -> None:
                 assert message in "".join(visible_log(terminal).splitlines())
 
     asyncio.run(run())
+
+
+def test_completion_overlays_logs_without_moving_them():
+    async def run(size):
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=size) as pilot:
+            for n in range(50):
+                app.logger.info("记录 %02d", n)
+            await pilot.pause()
+            for key in ("end", "pageup"):
+                await pilot.press(key)
+                await pilot.pause()
+                page = visible_log(terminal)
+                for char in ("slash", "s"):
+                    await pilot.press(char)
+                    await pilot.pause()
+                    assert "查看服务状态" in visible(terminal)
+                    assert visible_log(terminal) == page
+                    assert (
+                        visible(terminal).splitlines()[0].strip()
+                        == page.splitlines()[0]
+                    )
+                await pilot.click(RichLog, offset=(3, 1))
+                await pilot.pause()
+                assert "查看服务状态" not in visible(terminal)
+                assert "❯ /s" in visible(terminal)
+                await pilot.press("home", "ctrl+k")
+            await pilot.press("slash")
+            app.logger.info("新日志")
+            await pilot.pause()
+            assert "1 条新日志" in visible(terminal)
+            await pilot.press("escape", "ctrl+end")
+            assert "新日志" in visible_log(terminal)
+
+    for size in [(80, 24), (120, 30)]:
+        asyncio.run(run(size))

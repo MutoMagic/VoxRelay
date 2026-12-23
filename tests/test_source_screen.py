@@ -23,7 +23,12 @@ def test_recent_clients_are_bounded_and_filterable(client: FlaskClient, edge_req
             assert "最近见过的客户端" in listing
             assert re.search(r"Studio20.*GET.*\d\d:\d\d:\d\d", listing)
             assert "Studio00" not in listing
-            assert all(f"Studio{i:02}" in listing for i in range(1, 21))
+            await pilot.press("pagedown", "pagedown")
+            await pilot.pause()
+            assert all(
+                f"Studio{i:02}" in listing + visible(terminal) for i in range(1, 21)
+            )
+            await pilot.press("pageup", "pageup")
             await pilot.resize_terminal(80, 24)
             await pilot.press("pagedown")
             await pilot.pause()
@@ -261,3 +266,37 @@ def test_manage_source_with_mouse(client, tmp_path):
 
     asyncio.run(run((80, 24)))
     asyncio.run(run((120, 30)))
+
+
+def test_empty_sources_and_unmatched_filter(client, edge_requests):
+    async def run(size):
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=size) as pilot:
+            await pilot.press("f3")
+            rows = visible(terminal).splitlines()
+
+            def line(label):
+                return next(i for i, row in enumerate(rows) if label in row)
+
+            assert (
+                line("已登记来源")
+                < line("暂无已登记来源")
+                < line("最近见过的客户端")
+                < line("暂无请求记录")
+            )
+            assert line("最近见过的客户端") >= size[1] // 2 - 1
+            assert "最近请求时间" not in visible(terminal)
+            await pilot.press("enter")
+            await asyncio.to_thread(
+                client.get,
+                "/v1/audio/speech?input=test",
+                headers={"User-Agent": "Sample/1"},
+            )
+            await pilot.press("f5")
+            await pilot.pause()
+            assert "Sample" in visible(terminal) and "最近请求时间" in visible(terminal)
+            await pilot.press("x")
+            assert "没有匹配的客户端" in visible(terminal)
+            assert "暂无已登记来源" in visible(terminal)
+
+    asyncio.run(run((80, 24)))

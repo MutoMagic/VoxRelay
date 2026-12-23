@@ -4,10 +4,11 @@ from rich.cells import cell_len, set_cell_size
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Vertical
+from textual.containers import HorizontalGroup, Vertical
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Input, OptionList, Static
 
+PANEL_LINK = "[@click=app.command_palette]Ctrl+P 操作面板[/]"
 LIST_NAVIGATION = (
     Binding("up", "move('cursor_up')", "上一项", show=False),
     Binding("down", "move('cursor_down')", "下一项", show=False),
@@ -44,7 +45,7 @@ class ActionButton(Static):
 
     DEFAULT_CSS = """
     ActionButton {
-        width: auto; height: 1; padding: 0 1; margin-right: 1;
+        width: auto; height: 1; padding: 0 1; margin-right: 2;
         background: $primary; color: $text; text-style: bold;
         pointer: pointer;
     }
@@ -62,6 +63,14 @@ class ActionButton(Static):
 
 MANAGEMENT_CSS = """
 .hint { color: $text-muted; height: auto; }
+ManagementScreen { padding: 1 2; }
+ManagementScreen > .hint { margin-top: 1; }
+ManagementScreen > .actions, RuleList .rule-actions { margin-top: 1; }
+ModalScreen { padding: 1 2; }
+ModalScreen > .hint { margin-top: 1; }
+ModalScreen > Input, ModalScreen > OptionList { margin-bottom: 1; }
+ModalScreen > Static:first-child { text-style: bold; }
+
 RuleList OptionList, RuleEditor OptionList, SourceEditor OptionList, SourceScreen OptionList, ModalScreen OptionList { scrollbar-size-vertical: 0; }
 RuleList OptionList:hover, RuleEditor OptionList:hover, SourceEditor OptionList:hover, SourceScreen OptionList:hover, ModalScreen OptionList:hover { scrollbar-size-vertical: 1; }
 OptionList > .option-list--option-hover { background: $primary 40%; }
@@ -92,43 +101,38 @@ class ActionPanel(ModalScreen[str]):
         Binding("pagedown", "move('page_down')", priority=True),
     ]
     DEFAULT_CSS = """
-    ActionPanel { align: center middle; }
+    ActionPanel { align: center middle; padding: 0; }
     ActionPanel Vertical {
         width: 62; max-width: 96%; height: auto; max-height: 94%;
-        background: $surface; border: round $accent; padding: 0 1;
+        background: $surface; border: round $accent; padding: 0 2;
     }
     ActionPanel OptionList {
         border: none; padding: 0; height: auto; min-height: 1; max-height: 12;
     }
     ActionPanel .heading { text-style: bold; color: $accent; }
+    ActionPanel HorizontalGroup { margin-top: 1; }
+    ActionPanel #navigation { width: 1fr; color: $text-muted; }
+    ActionPanel #close-panel { width: auto; pointer: pointer; }
+    ActionPanel #close-panel:hover { text-style: underline; }
     """
 
-    def __init__(self, entries: list[tuple[str, str, str]], help_only: bool):
+    def __init__(self, entries: list[tuple[str, str, str]]):
         super().__init__()
         self.entries = entries
-        self.help_only = help_only
-        self.search = Input(
-            placeholder="搜索快捷键" if help_only else "搜索操作或快捷键"
-        )
+        self.search = Input(placeholder="搜索操作或快捷键")
         self.options = OptionList(compact=True)
         self.rows = entries
+        self.navigation = Static(id="navigation")
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static(
-                ("快捷键" if self.help_only else "操作面板")
-                + "   [@click=app.pop_screen]关闭 ×[/]",
-                classes="heading",
-            )
+            yield Static("操作面板", classes="heading")
             yield self.search
             yield self.options
             yield Static("没有匹配项", id="empty")
-            yield Static(
-                "↑↓ 浏览 · PgUp/PgDn 翻页 · Esc 关闭"
-                if self.help_only
-                else "↑↓ 选择 · PgUp/PgDn 翻页 · Enter 确认 · Esc 关闭",
-                classes="hint",
-            )
+            with HorizontalGroup():
+                yield self.navigation
+                yield Static("[@click=app.pop_screen]Esc 关闭[/]", id="close-panel")
 
     def on_mount(self) -> None:
         self.call_after_refresh(self.filter_entries)
@@ -156,6 +160,11 @@ class ActionPanel(ModalScreen[str]):
         )
         self.options.highlighted = 0 if self.rows else None
         self.query_one("#empty").display = not self.rows
+        self.update_navigation()
+
+    def update_navigation(self) -> None:
+        paging = "    PgUp/PgDn 翻页" if len(self.rows) > 12 else ""
+        self.navigation.update("↑↓ 选择    Enter 执行" + paging if self.rows else "")
 
     async def action_move(self, direction: str) -> None:
         await self.options.run_action(direction)
@@ -167,7 +176,7 @@ class ActionPanel(ModalScreen[str]):
         self.dismiss(self.rows[event.option_index][2])
 
 
-def show_panel(app: App, *, help_only: bool = False) -> None:
+def show_panel(app: App) -> None:
     screen = app.screen
     if isinstance(screen, ActionPanel):
         return
@@ -186,32 +195,19 @@ def show_panel(app: App, *, help_only: bool = False) -> None:
             for part in binding.key.split("+")
         )
         entries.append((binding.description, key, binding.action))
-    if help_only:
-        if main:
-            entries.extend(
-                [
-                    ("浏览命令历史", "↑ / ↓", ""),
-                    ("补全候选", "Tab / Enter", ""),
-                    ("关闭候选", "Esc", ""),
-                    ("移到行首或行尾", "Home / End", ""),
-                    ("翻阅日志", "PgUp / PgDn", ""),
-                    ("最早或最新日志", "Ctrl+Home / Ctrl+End", ""),
-                ]
-            )
-        else:
-            entries.append(("切换焦点", "Tab / Shift+Tab", ""))
-            if screen.query(OptionList):
-                entries.extend(
-                    [
-                        ("选择列表项", "↑ / ↓", ""),
-                        ("列表翻页", "PgUp / PgDn", ""),
-                        ("确认选中项", "Enter", ""),
-                    ]
-                )
-        entries.append(("操作面板", "Ctrl+P", ""))
+    if main:
+        entries.extend(
+            [
+                ("日志上一页", "PgUp", "page(-1)"),
+                ("日志下一页", "PgDn", "page(1)"),
+                ("跳至最早", "Ctrl+Home", "earliest"),
+                ("返回最新", "Ctrl+End", "latest"),
+                ("退出程序", "Ctrl+Q", "quit"),
+            ]
+        )
 
     async def execute(action: str | None) -> None:
-        if action and not help_only and app.screen is screen:
+        if action and app.screen is screen:
             await app.run_action(action, target)
 
-    app.push_screen(ActionPanel(entries, help_only), execute)
+    app.push_screen(ActionPanel(entries), execute)

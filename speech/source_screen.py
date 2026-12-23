@@ -6,23 +6,18 @@ from flask import Flask
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import BindingType
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Input, OptionList, Select, Static
-from textual.widgets.option_list import Option
 
-from speech.config import ConfigStore
-from speech.controls import LIST_NAVIGATION, ActionButton, ManagementScreen
+from speech.config import ConfigStore, Settings
+from speech.controls import LIST_NAVIGATION, PANEL_LINK, ActionButton, ManagementScreen
 from speech.editor import LeaveDialog
-from speech.sources import Source
-
-PANEL_LINKS = (
-    "[@click=app.shortcuts]? 快捷键[/]  [@click=app.command_palette]Ctrl+P 操作面板[/]"
-)
+from speech.sources import RecentClient, Source
 
 
-def source_summaries(api: Flask, keyword: str) -> list[tuple[str, Source, bool]]:
-    settings = api.config["CONFIG_STORE"].load()
-    recent = api.extensions["recent_clients"].snapshot()
+def source_summaries(
+    settings: Settings, recent: tuple[RecentClient, ...], keyword: str
+) -> list[tuple[str, Source, bool]]:
     rows: list[tuple[str, Source, bool]] = []
     query = keyword.strip().casefold()
 
@@ -50,6 +45,58 @@ def source_summaries(api: Flask, keyword: str) -> list[tuple[str, Source, bool]]
     return rows
 
 
+class SourceSection(Vertical):
+    DEFAULT_CSS = """
+    SourceSection { height: 1fr; }
+    SourceSection .section-title { text-style: bold; }
+    SourceSection .empty { height: 1fr; content-align: center middle; text-align: center; color: $text-muted; }
+    SourceSection OptionList { height: 1fr; border: none; background: $surface; padding: 0 1; }
+    SourceSection OptionList:focus { border: none; }
+    """
+
+    def __init__(self, registered: bool):
+        super().__init__()
+        self.registered = registered
+        self.title_label = Static(classes="section-title")
+        self.empty = Static(classes="empty")
+        self.listing = OptionList()
+        self.sources: list[Source] = []
+
+    def compose(self) -> ComposeResult:
+        yield self.title_label
+        yield self.listing
+        yield self.empty
+
+    def update_rows(self, rows: list[tuple[str, Source, bool]], has_data: bool) -> None:
+        if self.registered:
+            name = "已登记来源"
+            columns = "匹配条件  ·  使用的规则集"
+            message = (
+                "没有匹配的来源"
+                if has_data
+                else "暂无已登记来源\n从下方的最近请求中选择客户端进行登记"
+            )
+        else:
+            name = "最近见过的客户端"
+            columns = "请求特征  ·  最近请求时间"
+            message = (
+                "没有匹配的客户端"
+                if has_data
+                else "暂无请求记录\n客户端发起合成请求后，按 F5 刷新"
+            )
+        items = [
+            (label, source) for label, source, saved in rows if saved == self.registered
+        ]
+        self.sources = [source for _, source in items]
+        self.title_label.update(
+            f"{name}  {len(items)}" + (f"    [dim]{columns}[/]" if items else "")
+        )
+        self.listing.display = bool(items)
+        self.empty.display = not items
+        self.empty.update(message)
+        self.listing.set_options(Text(label) for label, _ in items)
+
+
 class SourceScreen(ManagementScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "返回"),
@@ -58,7 +105,7 @@ class SourceScreen(ManagementScreen):
     ]
     AUTO_FOCUS = "Input"
     DEFAULT_CSS = """
-    SourceScreen OptionList { height: 1fr; }
+    SourceScreen SourceSection { margin-top: 1; }
     SourceScreen Horizontal { height: 1; }
     """
 
@@ -67,22 +114,47 @@ class SourceScreen(ManagementScreen):
         self.store: ConfigStore = api.config["CONFIG_STORE"]
         self.api = api
         self.search = Input(placeholder="按名称、规则集或请求特征筛选")
-        self.listing = OptionList()
+        self.registered = SourceSection(True)
+        self.recent = SourceSection(False)
+        self.active = self.registered
 
     def compose(self) -> ComposeResult:
         yield Static("来源管理")
         yield self.search
-        yield self.listing
-        with Horizontal():
+        yield self.registered
+        yield self.recent
+        with Horizontal(classes="actions"):
             yield ActionButton("刷新", "refresh_clients")
             yield ActionButton("返回", "app.pop_screen")
         yield Static(
-            "↑↓ 选择 Enter 打开 PgUp/PgDn 翻页 F5 刷新 Esc 返回  " + PANEL_LINKS,
-            classes="hint",
+            "Enter 打开    F5 刷新    Esc 返回      " + PANEL_LINK, classes="hint"
         )
 
     async def action_move(self, direction: str) -> None:
-        await self.listing.run_action(direction)
+        listing = self.active.listing
+        if (
+            direction == "cursor_down"
+            and self.active is self.registered
+            and self.recent.sources
+            and listing.highlighted == listing.option_count - 1
+        ):
+            self.select_section(self.recent, 0)
+        elif (
+            direction == "cursor_up"
+            and self.active is self.recent
+            and self.registered.sources
+            and listing.highlighted == 0
+        ):
+            self.select_section(self.registered, len(self.registered.sources) - 1)
+        elif self.active.sources:
+            await listing.run_action(direction)
+
+    def select_section(self, section: SourceSection, index: int) -> None:
+        self.active = section
+        for group in (self.registered, self.recent):
+            group.listing.highlighted = (
+                index if group is section and group.sources else None
+            )
 
     def action_refresh_clients(self) -> None:
         self.refresh_list()
@@ -94,26 +166,26 @@ class SourceScreen(ManagementScreen):
         self.refresh_list()
 
     def refresh_list(self) -> None:
-        self.listing.clear_options()
-        self.rows: dict[int, tuple[Source, bool]] = {}
-        rows = source_summaries(self.api, self.search.value)
-        for title, registered in (
-            ("已登记来源  ·  匹配条件  ·  使用的规则集", True),
-            ("最近见过的客户端  ·  请求特征  ·  最近请求时间", False),
-        ):
-            self.listing.add_option(Option(title, disabled=True))
-            for label, source, saved in rows:
-                if saved == registered:
-                    self.rows[self.listing.option_count] = source, registered
-                    self.listing.add_option(Option(Text(label)))
-        self.listing.highlighted = next(iter(self.rows), None)
+        settings = self.store.load()
+        recent = self.api.extensions["recent_clients"].snapshot()
+        rows = source_summaries(settings, recent, self.search.value)
+        self.registered.update_rows(rows, bool(settings.sources))
+        self.recent.update_rows(rows, bool(recent))
+        self.select_section(
+            self.registered if self.registered.sources else self.recent, 0
+        )
 
     def on_input_submitted(self) -> None:
-        self.listing.action_select()
+        self.active.listing.action_select()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        source, registered = self.rows[event.option_index]
-        self.app.push_screen(SourceEditor(self.store, source, new=not registered))
+        group = (
+            self.registered
+            if event.option_list is self.registered.listing
+            else self.recent
+        )
+        source = group.sources[event.option_index]
+        self.app.push_screen(SourceEditor(self.store, source, new=not group.registered))
 
 
 class SourceEditor(ManagementScreen):
@@ -127,7 +199,9 @@ class SourceEditor(ManagementScreen):
     SourceEditor Horizontal { height: 3; }
     SourceEditor Input, SourceEditor Select { width: 1fr; }
     SourceEditor .actions { height: 1; }
-    SourceEditor .danger { margin-left: 5; }
+    SourceEditor .danger { dock: right; }
+    SourceEditor .group-label { margin-top: 1; text-style: bold; }
+    SourceEditor Horizontal Input:first-child { margin-right: 2; }
     """
 
     def __init__(
@@ -151,7 +225,7 @@ class SourceEditor(ManagementScreen):
             self.title_input = Input(self.initial.name)
             self.title_input.border_title = "来源名称"
             yield self.title_input
-            yield Static("使用的规则集")
+            yield Static("使用的规则集", classes="group-label")
             self.binding = Select(
                 [
                     (Text(f"跟随默认（当前为「{self.settings.default}」）"), ""),
@@ -165,7 +239,8 @@ class SourceEditor(ManagementScreen):
             )
             yield self.binding
             yield Static(
-                "匹配条件 · 留空即忽略，全部留空时仅按 X-VoxRelay-Source 名称匹配"
+                "匹配条件 · 留空即忽略，全部留空时仅按 X-VoxRelay-Source 名称匹配",
+                classes="group-label",
             )
             with Horizontal():
                 self.priority = Input(str(self.position), type="integer")
@@ -212,12 +287,7 @@ class SourceEditor(ManagementScreen):
 
     def refresh_actions(self) -> None:
         self.unregister.display = self.original is not None
-        self.hint.update(
-            "Tab 切换 · Ctrl+S 保存 · Esc 返回"
-            + (" · F9 取消登记" if self.original else "")
-            + "  "
-            + PANEL_LINKS
-        )
+        self.hint.update("Ctrl+S 保存    Esc 返回      " + PANEL_LINK)
         self.update_status()
 
     def on_input_changed(self) -> None:

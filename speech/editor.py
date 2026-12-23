@@ -6,13 +6,13 @@ import tomlkit
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal, HorizontalGroup
+from textual.containers import Horizontal, HorizontalGroup, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Checkbox, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from speech.config import ConfigStore, Settings
-from speech.controls import LIST_NAVIGATION, ActionButton, ManagementScreen
+from speech.controls import LIST_NAVIGATION, PANEL_LINK, ActionButton, ManagementScreen
 from speech.preview import Preview, preview
 from speech.rules import CollapseWhitespace, Reference, Replace, RuleSet, Step
 from speech.sources import Source
@@ -151,7 +151,7 @@ class RuleList(ManagementScreen):
         self.store = store
 
     DEFAULT_CSS = """
-    RuleList OptionList { width: 38%; height: 1fr; }
+    RuleList OptionList { width: 38%; height: 1fr; margin-right: 2; }
     RuleList .rule-actions { height: 1; }
     RuleList .danger { dock: right; }
     """
@@ -170,7 +170,7 @@ class RuleList(ManagementScreen):
             ActionButton("删除", "delete_rule", danger=True),
         )
         yield Static(
-            "↑↓ 选择 · Enter 编辑 · Ctrl+N 按输入名称新建 · Del 删除 · Esc 返回\n[@click=app.shortcuts]? 快捷键[/]   [@click=app.command_palette]Ctrl+P 操作面板[/]",
+            "Enter 编辑    Ctrl+N 新建    Esc 返回      " + PANEL_LINK,
             classes="hint",
         )
 
@@ -511,6 +511,31 @@ class DraftPreview(ModalScreen[None]):
             self.output.write(f"试听失败，{exc}")
 
 
+class StepList(OptionList):
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("question_mark", "screen.step_help", "步骤操作")
+    ]
+
+
+class StepHelp(ModalScreen[None]):
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "关闭")]
+    DEFAULT_CSS = """
+    StepHelp { align: center middle; }
+    StepHelp Vertical { width: 54; max-width: 100%; height: auto; background: $surface; border: round $accent; padding: 1 2; }
+    StepHelp #close-help { margin-top: 1; width: auto; align-horizontal: right; pointer: pointer; }
+    StepHelp HorizontalGroup { align-horizontal: right; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static("[bold]步骤操作[/]\n")
+            yield Static(
+                "Enter      编辑字面替换，或将引用转为副本\nCtrl+↑↓    移动选中的步骤\nDelete     移除选中的步骤\nF2         引用或复制其他规则集的步骤"
+            )
+            with HorizontalGroup():
+                yield Static("[@click=app.pop_screen]Esc 关闭[/]", id="close-help")
+
+
 class RuleEditor(ManagementScreen):
     AUTO_FOCUS = "#rate"
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -531,7 +556,8 @@ class RuleEditor(ManagementScreen):
     RuleEditor Horizontal { height: 3; }
     RuleEditor OptionList { height: 1fr; }
     RuleEditor .danger { dock: right; }
-    RuleEditor Checkbox { width: auto; }
+    RuleEditor Checkbox { width: auto; margin-left: 2; }
+    RuleEditor #steps-title { margin-top: 1; text-style: bold; }
     RuleEditor Input { width: 1fr; }
     RuleEditor .heading { background: $boost; text-style: bold; }
     """
@@ -581,7 +607,10 @@ class RuleEditor(ManagementScreen):
             ActionButton("影响范围", "impact"),
             ActionButton("草稿预览", "preview"),
         )
-        yield Static("预处理步骤")
+        yield Static(
+            "预处理步骤    [@click=screen.step_help][dim]? 步骤操作[/][/]",
+            id="steps-title",
+        )
         yield toolbar(
             ActionButton("字面替换", "add_replace"),
             ActionButton("合并空白", "append_space"),
@@ -590,15 +619,18 @@ class RuleEditor(ManagementScreen):
             ActionButton("下移", "move_step(1)"),
             ActionButton("删除", "remove_step", danger=True),
         )
-        self.step_list = OptionList(*(Text(step_label(step)) for step in self.steps))
+        self.step_list = StepList(*(Text(step_label(step)) for step in self.steps))
         yield self.step_list
         self.status = Static("未保存" if self.saved is None else "", markup=False)
         yield self.status
         yield toolbar(ActionButton("保存", "save"), ActionButton("返回", "leave"))
         yield Static(
-            "Tab 切换 · Enter 编辑替换 / 引用转副本 · Ctrl+↑↓ 移动 · Del 删除\nF2 导入 · F5 替换 · F6 合并空白 · F7 音色 · F8 设为默认 · F9 预览\nCtrl+G 影响范围 · Ctrl+S 保存 · Esc 返回   [@click=app.shortcuts]? 快捷键[/]   [@click=app.command_palette]Ctrl+P 操作面板[/]",
+            "Ctrl+S 保存    F9 预览    Esc 返回      " + PANEL_LINK,
             classes="hint",
         )
+
+    def action_step_help(self) -> None:
+        self.app.push_screen(StepHelp())
 
     def on_mount(self) -> None:
         if self.focus_step is not None:

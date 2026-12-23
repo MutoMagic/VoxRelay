@@ -38,10 +38,13 @@ def test_search_click_and_context_help(client) -> None:
             await pilot.pause()
             assert "来源管理" in visible(terminal)
             assert "规则集管理" in visible(terminal)
+            assert "PgUp/PgDn 翻页" not in visible(terminal)
+            assert "关闭 ×" not in visible(terminal)
+            assert "返回最新" in visible(terminal)
             await pilot.press("规", "enter")
             await pilot.pause()
             assert "当前默认" in visible(terminal)
-            await pilot.press("question_mark")
+            await pilot.press("ctrl+p")
             await pilot.pause()
             assert "新建" in visible(terminal) and "Ctrl+N" in visible(terminal)
             assert "来源管理" not in visible(terminal)
@@ -63,8 +66,8 @@ def test_panel_arrows_and_shortcuts_keep_typed_question_mark(client) -> None:
         async with terminal.run_test(size=(120, 30)) as pilot:
             await pilot.press("question_mark")
             await pilot.pause()
-            assert "Ctrl+Home / Ctrl+End" in visible(terminal)
-            await pilot.press("escape", "a", "question_mark")
+            assert terminal.query_one(Input).value == "?"
+            await pilot.press("backspace", "a", "question_mark")
             assert terminal.query_one(Input).value == "a?"
             await pilot.press("ctrl+p", "down", "enter")
             await pilot.pause()
@@ -74,5 +77,28 @@ def test_panel_arrows_and_shortcuts_keep_typed_question_mark(client) -> None:
             assert "没有匹配项" in visible(terminal)
             await pilot.press("escape", "escape")
             assert terminal.query_one(Input).value == "a?"
+
+    asyncio.run(run())
+
+
+def test_question_mark_is_local_to_steps(client):
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            for key in ("f3", "f4"):
+                await pilot.press(key, "question_mark")
+                assert (
+                    isinstance(terminal.focused, Input)
+                    and terminal.focused.value == "?"
+                )
+                await pilot.press("backspace", "escape")
+            await pilot.press("f4", "enter", "f6", "question_mark")
+            await pilot.pause()
+            assert "步骤操作" in visible(terminal)
+            assert "Ctrl+↑" in visible(terminal)
+            await pilot.click("#close-help")
+            await pilot.pause()
+            assert "Ctrl+↑" not in visible(terminal)
+            assert "未保存" in visible(terminal)
 
     asyncio.run(run())

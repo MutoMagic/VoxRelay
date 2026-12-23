@@ -10,7 +10,7 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Horizontal
+from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.widgets import Input, OptionList, RichLog, Static
 
@@ -60,6 +60,7 @@ class Transcript(RichLog, can_focus=False):
         self.unread = 0
 
     def show_status(self) -> None:
+        self.status.set_class(bool(self.unread), "unread")
         self.status.update(
             f"[@click=app.latest]↓ {self.unread} 条新日志   Ctrl+End 返回最新[/]"
             if self.unread
@@ -106,8 +107,11 @@ class Transcript(RichLog, can_focus=False):
 
 class Suggestions(OptionList, can_focus=False):
     DEFAULT_CSS = """
-    Suggestions { height: auto; max-height: 7; border: none; padding: 0; }
-    Suggestions > .option-list--option-highlighted { background: $boost; text-style: bold; }
+    Suggestions {
+        layer: completions; height: auto; max-height: 7; max-width: 100%;
+        border: none; padding: 0 1; background: $surface; scrollbar-size-vertical: 1;
+    }
+    Suggestions > .option-list--option-highlighted { background: $primary 35%; text-style: bold; }
     """
 
 
@@ -125,7 +129,9 @@ class CommandLine(Input):
 
     def __init__(self, store: ConfigStore) -> None:
         self.store = store
-        super().__init__(placeholder="输入 / 查看命令", select_on_focus=False)
+        super().__init__(
+            placeholder="输入 / 查看命令 · Tab 补全 · ↑↓ 历史", select_on_focus=False
+        )
         self.menu = Suggestions()
         self.menu.display = False
         self.matches: list[str] = []
@@ -194,10 +200,14 @@ class CommandLine(Input):
         self.matches = self.candidates()
         self.menu.display = bool(self.matches)
         if self.matches:
-            self.menu.clear_options().add_options(
-                Text(f"{choice:<12} {COMMANDS.get(choice, '')}")
+            labels = [
+                Text(f"{choice:<12} {COMMANDS.get(choice, '')}".rstrip())
                 for choice in self.matches
+            ]
+            self.menu.styles.width = min(
+                72, max(label.cell_len for label in labels) + 4
             )
+            self.menu.set_options(labels)
             self.menu.highlighted = 0
 
     def action_complete(self) -> None:
@@ -219,24 +229,14 @@ class VoxRelay(App[None]):
         Binding("f4", "rules", "规则集管理", key_display="F4", priority=True),
     ]
 
-    async def on_event(self, event: events.Event) -> None:
-        # Textual reserves printable keys for focused inputs before checking bindings.
-        if (
-            isinstance(event, events.Key)
-            and not event.is_forwarded
-            and event.character == "?"
-            and not self.screen.is_modal
-            and (not isinstance(self.focused, Input) or not self.focused.value)
+    def on_click(self, event: events.Click) -> None:
+        if self.command.menu.display and not self.command.menu.region.contains(
+            event.screen_x, event.screen_y
         ):
-            self.action_shortcuts()
-            return
-        await super().on_event(event)
+            self.command.action_hide_matches()
 
     def action_command_palette(self) -> None:
         show_panel(self)
-
-    def action_shortcuts(self) -> None:
-        show_panel(self, help_only=True)
 
     def action_page(self, direction: int) -> None:
         self.records.navigate(
@@ -267,7 +267,8 @@ class VoxRelay(App[None]):
     CSS = (
         MANAGEMENT_CSS
         + """
-    Transcript { height: 1fr; scrollbar-size: 0 0; background: $background; overflow-x: hidden; }
+    #history { layers: logs completions; align: left bottom; height: 1fr; }
+    Transcript { layer: logs; height: 1fr; scrollbar-size: 0 0; background: $background; overflow-x: hidden; }
     #prompt { height: 2; border-top: solid $surface-lighten-2; }
     #prompt Static { width: 2; }
     CommandLine, CommandLine:focus {
@@ -275,8 +276,10 @@ class VoxRelay(App[None]):
         padding: 0; margin: 0; background-tint: transparent;
     }
     #footer { height: 1; color: $text-muted; }
-    #shortcuts { width: auto; }
-    #status { width: 1fr; text-align: right; }
+    #shortcuts { width: auto; link-color: #7FC9DB; pointer: pointer; }
+    #shortcuts:hover, #status.unread:hover { text-style: underline; }
+    #status.unread { link-color: $warning; pointer: pointer; }
+    #status { width: 1fr; text-align: right; color: #94ADBD; }
     """
     )
 
@@ -290,15 +293,16 @@ class VoxRelay(App[None]):
     def compose(self) -> ComposeResult:
         status = Static("127.0.0.1:1234", id="status")
         self.records = Transcript(status)
-        yield self.records
         self.command = CommandLine(self.api.config["CONFIG_STORE"])
-        yield self.command.menu
+        with Vertical(id="history"):
+            yield self.records
+            yield self.command.menu
         with Horizontal(id="prompt"):
             yield Static("❯")
             yield self.command
         with Horizontal(id="footer"):
             yield Static(
-                "[@click=app.shortcuts]? 快捷键[/]   [@click=app.command_palette]Ctrl+P 操作面板[/]",
+                "[@click=app.command_palette]Ctrl+P [dim]操作面板[/][/]",
                 id="shortcuts",
             )
             yield status
@@ -326,7 +330,11 @@ class VoxRelay(App[None]):
             self.exit()
         elif command.split()[0] == "/sources":
             query = command.removeprefix("/sources").strip()
-            rows_found = source_summaries(self.api, query)
+            rows_found = source_summaries(
+                self.api.config["CONFIG_STORE"].load(),
+                self.api.extensions["recent_clients"].snapshot(),
+                query,
+            )
             for label, _, registered in rows_found:
                 self.output(f"{'已登记' if registered else '最近'} {label}")
             if not rows_found:

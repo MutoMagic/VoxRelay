@@ -92,7 +92,7 @@ def test_leave_with_changes(client: FlaskClient) -> None:
         terminal = VoxRelay(app)
         async with terminal.run_test() as pilot:
             await pilot.press("f4", "enter", "f6", "delete", "escape")
-            assert "按输入名称新建" in visible(terminal)
+            assert "当前默认" in visible(terminal) and "未设置" in visible(terminal)
             await pilot.press("enter", "f6", "escape")
             assert "放弃修改" in visible(terminal)
             await pilot.press("enter")
