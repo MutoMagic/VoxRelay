@@ -1,5 +1,7 @@
 import asyncio
+from unittest.mock import patch
 
+import pytest
 from terminal_helpers import visible
 from textual.app import App, ComposeResult
 from textual.widgets import Input, OptionList
@@ -28,7 +30,7 @@ def test_action_button_click_keeps_input_focus() -> None:
     asyncio.run(run())
 
 
-def test_search_click_and_context_help(client) -> None:
+def test_search_click_and_rule_list_footer(client) -> None:
 
     async def run() -> None:
         terminal = VoxRelay(app)
@@ -38,26 +40,30 @@ def test_search_click_and_context_help(client) -> None:
             await pilot.pause()
             assert "来源管理" in visible(terminal)
             assert "规则集管理" in visible(terminal)
+            assert "↑↓ 选择  Enter 执行" in visible(terminal)
+            assert "Esc 关闭" in visible(terminal)
             assert "PgUp/PgDn 翻页" not in visible(terminal)
             assert "关闭 ×" not in visible(terminal)
             assert "返回最新" not in visible(terminal)
             await pilot.press("规", "enter")
             await pilot.pause()
             assert "当前默认" in visible(terminal)
+            assert not terminal.screen.query("PageHelp")
+            assert "Enter 编辑  Ctrl+N 新建  Esc 返回" in visible(terminal)
+            assert "Delete 删除" in visible(terminal)
             await pilot.press("ctrl+p")
             await pilot.pause()
-            assert "来源管理" in visible(terminal) and "Ctrl+N" not in visible(terminal)
-            await pilot.press("escape")
-            await pilot.click("PageHelp", offset=(1, 0))
+            assert "来源管理" in visible(terminal) and "操作面板" in visible(terminal)
+            await pilot.click("#close-panel", offset=(6, 0))
+            await pilot.click("#leave-rules", offset=(1, 0))
             await pilot.pause()
-            assert "本页操作" in visible(terminal) and "Ctrl+N" in visible(terminal)
-            await pilot.press("escape", "escape", "z")
+            await pilot.press("z")
             assert terminal.query_one(Input).value == "azb"
             await pilot.press("ctrl+p")
             await pilot.pause()
             await pilot.click(OptionList, offset=(28, 1))
             await pilot.pause()
-            assert "最近见过的客户端" in visible(terminal)
+            assert "最近请求" in visible(terminal)
 
     asyncio.run(run())
 
@@ -84,6 +90,27 @@ def test_panel_arrows_and_shortcuts_keep_typed_question_mark(client) -> None:
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    ("key", "title"),
+    [("f3", "最近请求"), ("f4", "当前默认"), ("ctrl+q", None)],
+)
+def test_global_panel_shortcuts(client, key, title):
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            with patch.object(terminal, "exit") as exit_app:
+                await pilot.press("ctrl+p", key)
+                await pilot.pause()
+                assert not terminal.screen.is_modal
+                if title is None:
+                    exit_app.assert_called_once()
+                else:
+                    exit_app.assert_not_called()
+                    assert title in visible(terminal)
+
+    asyncio.run(run())
+
+
 def test_question_mark_is_local_to_steps(client):
     async def run():
         terminal = VoxRelay(app)
@@ -103,6 +130,13 @@ def test_question_mark_is_local_to_steps(client):
             await pilot.pause()
             assert "Ctrl+↑" not in visible(terminal)
             assert "未保存" in visible(terminal)
+            assert "预处理步骤  ? 步骤操作" in visible(terminal)
+            await pilot.click("#steps-title Shortcut", offset=(5, 0))
+            await pilot.pause()
+            assert "Ctrl+↑" in visible(terminal)
+            await pilot.click("#close-help", offset=(6, 0))
+            await pilot.pause()
+            assert "Ctrl+↑" not in visible(terminal)
 
     asyncio.run(run())
 
@@ -125,9 +159,16 @@ def test_global_navigation_protects_draft_from_preview(client):
             assert terminal.screen.query_one(Input).value == "甲"
             await pilot.press("escape", "f9")
             assert terminal.screen.query_one(Input).value == "甲"
-            await pilot.press("f3", "down", "enter")
+            await pilot.press("ctrl+p", "退", "ctrl+q")
             await pilot.pause()
-            assert "最近见过的客户端" in visible(terminal)
+            assert "尚有修改未保存" in visible(terminal)
+            await pilot.press("f3")
+            assert "尚有修改未保存" in visible(terminal)
+            await pilot.press("escape")
+            assert terminal.screen.query_one(Input).value == "甲"
+            await pilot.press("ctrl+p", "规", "f3", "down", "enter")
+            await pilot.pause()
+            assert "最近请求" in visible(terminal)
             assert "Ctrl+P" not in visible(terminal)
             await pilot.press("ctrl+p", "控", "enter")
             await pilot.pause()
@@ -137,7 +178,7 @@ def test_global_navigation_protects_draft_from_preview(client):
         asyncio.run(run(size))
 
 
-def test_page_menu_opens_selected_source(client, tmp_path):
+def test_source_footer_opens_selected_source(client, tmp_path):
     (tmp_path / "voxrelay.toml").write_text(
         '[[sources]]\nname="First"\n[[sources]]\nname="Second"\n', encoding="utf8"
     )
@@ -146,11 +187,16 @@ def test_page_menu_opens_selected_source(client, tmp_path):
         terminal = VoxRelay(app)
         async with terminal.run_test(size=(80, 24)) as pilot:
             await pilot.press("f3", "down")
-            await pilot.click("PageHelp", offset=(1, 0))
+            assert not terminal.screen.query("PageHelp")
+            assert "Enter 打开  F5 刷新  Esc 返回" in visible(terminal)
+            await pilot.click("#refresh-sources", offset=(3, 0))
             await pilot.pause()
-            assert "打开选中项" in visible(terminal)
-            await pilot.click(OptionList, offset=(4, 0))
+            await pilot.click("#open-source", offset=(6, 0))
             await pilot.pause()
             assert terminal.screen.query_one(Input).value == "Second"
+            await pilot.press("escape")
+            await pilot.click("#leave-sources", offset=(1, 0))
+            await pilot.pause()
+            assert terminal.focused is terminal.command
 
     asyncio.run(run())

@@ -17,7 +17,7 @@ from textual.message import Message
 from textual.widgets import Input, OptionList, RichLog, Static
 
 from speech.config import ConfigStore
-from speech.controls import MANAGEMENT_CSS, show_panel
+from speech.controls import MANAGEMENT_CSS, ActionPanel, Shortcut, key_hints, show_panel
 from speech.editor import LeaveDialog, RuleEditor, RuleList, rule_summaries
 from speech.preview import Preview, preview
 from speech.source_screen import SourceEditor, SourceScreen, source_summaries
@@ -77,7 +77,9 @@ COMMANDS = {
         ),
         (("--play", "合成并播放语音"),),
     ),
-    "/sources": Command("查询来源", (("[关键词]", "按名称、规则集或请求特征筛选"),)),
+    "/sources": Command(
+        "查询来源", (("[关键词]", "按名称、规则集、请求内容或请求特征筛选"),)
+    ),
     "/quit": Command("退出 VoxRelay"),
 }
 
@@ -163,11 +165,10 @@ class CommandLine(Input):
 
     def __init__(self, store: ConfigStore) -> None:
         self.store = store
-        super().__init__(
-            placeholder="输入 / 查看命令 · Tab 补全 · ↑↓ 历史", select_on_focus=False
-        )
+        super().__init__(placeholder="输入 / 查看命令", select_on_focus=False)
         self.menu = Suggestions()
-        self.menu.display = False
+        self.hints = Static(id="command-hints")
+        self.set_menu_visible(False)
         self.matches: list[str] = []
         self.history: list[str] = []
         self.position = 0
@@ -202,8 +203,16 @@ class CommandLine(Input):
             self.value = value
         self.cursor_position = len(value)
 
+    def set_menu_visible(self, visible: bool) -> None:
+        self.menu.display = visible
+        self.hints.update(
+            key_hints("Tab 补全", "↑↓ 选择", "Esc 收起")
+            if visible
+            else key_hints("Tab 补全", "↑↓ 历史")
+        )
+
     def action_hide_matches(self) -> None:
-        self.menu.display = False
+        self.set_menu_visible(False)
 
     def candidates(self) -> list[tuple[str, Text]]:
         value = self.value
@@ -246,7 +255,7 @@ class CommandLine(Input):
     def on_input_changed(self) -> None:
         choices = self.candidates()
         self.matches = [choice for choice, _ in choices]
-        self.menu.display = bool(choices)
+        self.set_menu_visible(bool(choices))
         if choices:
             labels = [label for _, label in choices]
             self.menu.styles.width = min(
@@ -282,11 +291,6 @@ class CommandLine(Input):
             await super().action_submit()
 
 
-class PanelShortcut(Static):
-    def on_click(self) -> None:
-        self.app.action_command_palette()
-
-
 class VoxRelay(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("f3", "sources", "来源管理", key_display="F3", priority=True),
@@ -314,6 +318,9 @@ class VoxRelay(App[None]):
         self.records.navigate(self.records.max_scroll_y)
 
     def navigate(self, destination: str) -> None:
+        if isinstance(self.screen, ActionPanel) and not self.screen.local:
+            self.screen.dismiss(destination)
+            return
         if self.screen.is_modal:
             return
         editor = next(
@@ -382,8 +389,7 @@ class VoxRelay(App[None]):
         padding: 0; margin: 0; background-tint: transparent;
     }
     #footer { height: 1; color: $text-muted; }
-    #shortcuts { width: auto; color: $text-muted; pointer: pointer; }
-    #shortcuts:hover { background: $surface-lighten-2; }
+    #command-hints { width: auto; margin-left: 2; }
     #status.unread:hover { text-style: underline; }
     #status.unread { link-color: $warning; pointer: pointer; }
     #status { width: 1fr; text-align: right; color: #94ADBD; }
@@ -408,10 +414,8 @@ class VoxRelay(App[None]):
             yield Static("❯")
             yield self.command
         with Horizontal(id="footer"):
-            yield PanelShortcut(
-                Text.assemble(("Ctrl+P", "bold #ffffff"), " ", "操作面板"),
-                id="shortcuts",
-            )
+            yield Shortcut("Ctrl+P", "操作面板", "app.command_palette", id="shortcuts")
+            yield self.command.hints
             yield status
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
@@ -439,13 +443,14 @@ class VoxRelay(App[None]):
             query = command.removeprefix("/sources").strip()
             rows_found = source_summaries(
                 self.api.config["CONFIG_STORE"].load(),
-                self.api.extensions["recent_clients"].snapshot(),
+                self.api.extensions["recent_requests"].snapshot(),
                 query,
+                self.records.size.width,
             )
-            for label, _, registered in rows_found:
-                self.output(f"{'已登记' if registered else '最近'} {label}")
+            for label in rows_found:
+                self.output(label)
             if not rows_found:
-                self.output("没有匹配的来源或最近见过的客户端")
+                self.output("没有匹配的来源或最近请求")
         elif command == "/status":
             self.output("VoxRelay 正在运行")
         elif command.split(maxsplit=1)[0] == "/rules":

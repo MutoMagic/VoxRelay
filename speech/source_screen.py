@@ -1,56 +1,113 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import ClassVar
 
 import tomlkit
 from flask import Flask
 from rich.text import Text
+from textual import events
 from textual.app import ComposeResult
-from textual.binding import BindingType
+from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Select, Static
 
 from speech.config import ConfigStore, Settings
-from speech.controls import LIST_NAVIGATION, ActionButton, ManagementScreen, page_title
+from speech.controls import LIST_NAVIGATION, ManagementScreen, Shortcut, key_hints
 from speech.editor import LeaveDialog
-from speech.sources import RecentClient, Source
+from speech.sources import RecentRequest, Source, match_source
 
 
-def source_summaries(
-    settings: Settings, recent: tuple[RecentClient, ...], keyword: str
-) -> list[tuple[str, Source, bool]]:
-    rows: list[tuple[str, Source, bool]] = []
+@dataclass(frozen=True)
+class SourceRow:
+    number: int
+    source: Source
+    recent: RecentRequest | None = None
+    new: bool = False
+
+
+def source_rows(
+    settings: Settings, recent: tuple[RecentRequest, ...], keyword: str
+) -> list[SourceRow]:
+    rows: list[SourceRow] = []
     query = keyword.strip().casefold()
 
-    def add(index: int, source: Source, registered: bool, detail: str) -> None:
+    for index, source in enumerate(settings.sources, 1):
+        binding = source.ruleset or f"跟随默认（当前为「{settings.default}」）"
         features = [
             value for value in (source.method, source.product, source.origin) if value
         ]
         features.extend(key for key, _ in source.headers)
         if not features:
             features.append("仅按来源名称")
-        if query not in "  ".join([source.name, *features, detail]).casefold():
-            return
-        summary = " · ".join(features[:3])
-        if len(features) > 3:
-            summary += f" · 另 {len(features) - 3} 项"
-        label = f"{index}. {source.name}  {summary}  {detail}"
-        rows.append((label, source, registered))
-
-    for index, source in enumerate(settings.sources, 1):
-        binding = source.ruleset or f"跟随默认（当前为「{settings.default}」）"
-        add(index, source, True, binding)
+        if query in "  ".join([source.name, *features, binding]).casefold():
+            rows.append(SourceRow(index, source))
     for index, entry in enumerate(recent, 1):
-        method = "" if entry.source.method else entry.method + "  "
-        add(index, entry.source, False, f"{method}{entry.seen:%H:%M:%S}  登记为来源")
+        match = match_source(settings.sources, entry)
+        source = match or entry.candidate
+        fields = [
+            source.name,
+            entry.candidate.name,
+            entry.method,
+            entry.product or "",
+            entry.origin or "",
+            entry.content,
+            f"{entry.seen:%H:%M:%S}",
+            *(key for key, _ in source.headers),
+        ]
+        if query in "  ".join(fields).casefold():
+            rows.append(SourceRow(index, source, entry, new=match is None))
     return rows
+
+
+def source_summaries(
+    settings: Settings, recent: tuple[RecentRequest, ...], keyword: str, width: int
+) -> list[str]:
+    summaries = []
+    for row in source_rows(settings, recent, keyword):
+        if row.recent:
+            prefix = f"最近请求 {row.number}. {row.source.name}  "
+            stamp = f"  {row.recent.seen:%H:%M:%S}"
+            preview = Text(row.recent.content)
+            preview.truncate(
+                max(1, width - Text(prefix + stamp).cell_len), overflow="ellipsis"
+            )
+            summaries.append(prefix + preview.plain + stamp)
+        else:
+            summaries.append(
+                f"已登记 {row.number}. {row.source.name}  {row.source.ruleset or '跟随默认'}"
+            )
+    return summaries
+
+
+def source_columns(
+    width: int, name: Text, detail: str, content: str | None = None
+) -> Text:
+    # Leave a cell for the scrollbar so hovering never shifts a column.
+    if content is None:
+        available = max(2, width - 1 - 2)
+        first = available // 2
+        cells = [(name, first), (Text(detail), available - first)]
+    else:
+        available = max(3, width - 1 - 4)
+        first = min(max(20, width // 4), 30, available // 2)
+        last = min(max(12, width // 5), 24, available // 3)
+        middle = available - first - last
+        cells = [(name, first), (Text(content), middle), (Text(detail), last)]
+    result = Text(no_wrap=True, overflow="crop")
+    for cell, size in cells:
+        cell.truncate(size, overflow="ellipsis", pad=True)
+        if result:
+            result.append("  ")
+        result.append(cell)
+    return result
 
 
 class SourceSection(Vertical):
     DEFAULT_CSS = """
     SourceSection { height: 1fr; }
-    SourceSection .section-title { text-style: bold; }
+    SourceSection .section-title { color: $text-muted; height: 1; margin-top: 1; }
     SourceSection .empty { height: 1fr; content-align: center middle; text-align: center; color: $text-muted; }
-    SourceSection OptionList { height: 1fr; border: none; background: $surface; padding: 0 1; }
+    SourceSection OptionList { height: 1fr; border: none; background: $surface; padding: 0; }
     SourceSection OptionList:focus { border: none; }
     """
 
@@ -59,108 +116,237 @@ class SourceSection(Vertical):
         self.registered = registered
         self.title_label = Static(classes="section-title")
         self.empty = Static(classes="empty")
-        self.listing = OptionList()
-        self.sources: list[Source] = []
+        self.listing = OptionList(compact=True)
+        self.rows: list[SourceRow] = []
 
     def compose(self) -> ComposeResult:
         yield self.title_label
         yield self.listing
         yield self.empty
 
-    def update_rows(self, rows: list[tuple[str, Source, bool]], has_data: bool) -> None:
+    def update_rows(self, rows: list[SourceRow], has_data: bool) -> None:
+        self.rows = [row for row in rows if (row.recent is None) == self.registered]
         if self.registered:
-            name = "已登记来源"
-            columns = "匹配条件  ·  使用的规则集"
             message = (
                 "没有匹配的来源"
                 if has_data
-                else "暂无已登记来源\n从下方的最近请求中选择客户端进行登记"
+                else "暂无已登记来源\n从下方选择请求进行登记"
             )
         else:
-            name = "最近见过的客户端"
-            columns = "请求特征  ·  最近请求时间"
             message = (
-                "没有匹配的客户端"
+                "没有匹配的请求"
                 if has_data
                 else "暂无请求记录\n客户端发起合成请求后，按 F5 刷新"
             )
-        items = [
-            (label, source) for label, source, saved in rows if saved == self.registered
-        ]
-        self.sources = [source for _, source in items]
-        self.title_label.update(
-            f"{name}  {len(items)}" + (f"    [dim]{columns}[/]" if items else "")
-        )
-        self.listing.display = bool(items)
-        self.empty.display = not items
+        self.listing.display = bool(self.rows)
+        self.empty.display = not self.rows
         self.empty.update(message)
-        self.listing.set_options(Text(label) for label, _ in items)
+        self.render_rows()
+
+    def on_resize(self) -> None:
+        self.render_rows()
+
+    def render_rows(self) -> None:
+        width = self.size.width or self.app.size.width - 4
+        title = Text.assemble(
+            ("已登记来源" if self.registered else "最近请求", "bold #ffffff"),
+            f" {len(self.rows)}",
+        )
+        if self.rows:
+            title = source_columns(
+                width,
+                title,
+                "使用的规则集" if self.registered else "请求时间",
+                None if self.registered else "请求内容",
+            )
+        self.title_label.update(title)
+        labels = []
+        for row in self.rows:
+            name = Text(f"{row.number}  {row.source.name}")
+            if row.recent:
+                labels.append(
+                    source_columns(
+                        width, name, f"{row.recent.seen:%H:%M:%S}", row.recent.content
+                    )
+                )
+            else:
+                labels.append(
+                    source_columns(width, name, row.source.ruleset or "跟随默认")
+                )
+        index = self.listing.highlighted
+        self.listing.set_options(labels)
+        self.listing.highlighted = index
+
+    @property
+    def selected(self) -> SourceRow | None:
+        index = self.listing.highlighted
+        return self.rows[index] if index is not None else None
+
+
+class UnregisterDialog(ModalScreen[bool]):
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
+    AUTO_FOCUS = "OptionList"
+
+    def __init__(self, name: str):
+        super().__init__()
+        self.name_label = name
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(f"确认取消「{self.name_label}」的来源登记？", markup=False)
+            yield OptionList("保留登记", Text("确认取消登记", style="bold #ff6257"))
+            yield Static(key_hints("↑↓ 选择", "Enter 确认", "Esc 返回"), classes="hint")
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(event.option_index == 1)
 
 
 class SourceScreen(ManagementScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "返回"),
         ("f5", "refresh_clients", "刷新"),
-        *LIST_NAVIGATION,
+        Binding("ctrl+up", "reorder(-1)", "上移", priority=True),
+        Binding("ctrl+down", "reorder(1)", "下移", priority=True),
+        ("f9", "unregister", "取消登记"),
+        # Keep cross-section navigation when Tab moves focus into either list.
+        *(replace(binding, priority=True) for binding in LIST_NAVIGATION),
     ]
     AUTO_FOCUS = "Input"
     DEFAULT_CSS = """
     SourceScreen SourceSection { margin-top: 1; }
-    SourceScreen Horizontal { height: 1; }
+    SourceScreen #reorder-hint { width: auto; color: $text-muted; }
+    SourceScreen #unregister-selected { dock: right; margin-right: 0; }
     """
 
     def __init__(self, api: Flask) -> None:
         super().__init__()
         self.store: ConfigStore = api.config["CONFIG_STORE"]
         self.api = api
-        self.search = Input(placeholder="按名称、规则集或请求特征筛选")
+        self.search = Input(placeholder="按名称、规则集、请求内容或请求特征筛选")
         self.registered = SourceSection(True)
         self.recent = SourceSection(False)
         self.active = self.registered
+        self.sources: tuple[Source, ...] = ()
+        self.open_source = Shortcut("Enter", "打开", "open", id="open-source")
+        self.open_source.disabled = True
+        self.reorder_hint = Static("Ctrl+↑↓ 调整顺序", id="reorder-hint")
+        self.unregister = Shortcut(
+            "F9", "取消登记", "unregister", id="unregister-selected"
+        )
+        self.reorder_hint.display = self.unregister.display = False
 
     def compose(self) -> ComposeResult:
-        yield page_title("来源管理")
+        yield Static("来源管理", classes="page-title")
         yield self.search
         yield self.registered
         yield self.recent
         with Horizontal(classes="actions"):
-            yield ActionButton("刷新", "refresh_clients")
-            yield ActionButton("返回", "app.pop_screen")
-
-    def page_entries(self) -> list[tuple[str, str, str]]:
-        return [
-            ("打开选中项", "Enter", "open" if self.active.sources else ""),
-            *super().page_entries(),
-        ]
+            yield self.open_source
+            yield Shortcut("F5", "刷新", "refresh_clients", id="refresh-sources")
+            yield Shortcut("Esc", "返回", "app.pop_screen", id="leave-sources")
+            yield self.reorder_hint
+            yield self.unregister
 
     def action_open(self) -> None:
         self.active.listing.action_select()
+
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        for section in (self.registered, self.recent):
+            if (
+                event.widget is section.listing
+                and section is not self.active
+                and section.rows
+            ):
+                self.select_section(section, 0)
 
     async def action_move(self, direction: str) -> None:
         listing = self.active.listing
         if (
             direction == "cursor_down"
             and self.active is self.registered
-            and self.recent.sources
+            and self.recent.rows
             and listing.highlighted == listing.option_count - 1
         ):
             self.select_section(self.recent, 0)
         elif (
             direction == "cursor_up"
             and self.active is self.recent
-            and self.registered.sources
+            and self.registered.rows
             and listing.highlighted == 0
         ):
-            self.select_section(self.registered, len(self.registered.sources) - 1)
-        elif self.active.sources:
+            self.select_section(self.registered, len(self.registered.rows) - 1)
+        elif self.active.rows:
             await listing.run_action(direction)
 
     def select_section(self, section: SourceSection, index: int) -> None:
+        if (
+            section is not self.active
+            and self.active.listing.has_focus
+            and section.rows
+        ):
+            section.listing.focus()
         self.active = section
         for group in (self.registered, self.recent):
             group.listing.highlighted = (
-                index if group is section and group.sources else None
+                index if group is section and group.rows else None
             )
+        self.update_actions()
+
+    def on_option_list_option_highlighted(
+        self, event: OptionList.OptionHighlighted
+    ) -> None:
+        if event.option_list is self.active.listing:
+            self.update_actions()
+
+    def update_actions(self) -> None:
+        section = self.active
+        selected = section.selected
+        self.open_source.disabled = selected is None
+        label = "登记" if selected and selected.new else "打开"
+        self.open_source.update(Text.assemble(("Enter", "bold #ffffff"), " ", label))
+        self.unregister.display = selected is not None and section.registered
+        self.reorder_hint.display = self.unregister.display and len(section.rows) > 1
+
+    def save_sources(
+        self, original: tuple[Source, ...], updated: tuple[Source, ...]
+    ) -> None:
+        try:
+            settings = self.store.load()
+            if settings.sources != original:
+                raise ValueError("来源配置已更改，请刷新后重试。")
+            self.store.save(replace(settings, sources=updated))
+        except (ValueError, TypeError, OSError, tomlkit.exceptions.TOMLKitError) as exc:
+            self.notify(str(exc), severity="error")
+            return
+        self.refresh_list()
+
+    def action_reorder(self, offset: int) -> None:
+        index = self.registered.listing.highlighted
+        rows = self.registered.rows
+        if (
+            self.active is not self.registered
+            or index is None
+            or not 0 <= index + offset < len(rows)
+        ):
+            return
+        # Swap only visible neighbours, preserving the slots of filtered-out sources.
+        left, right = rows[index].number - 1, rows[index + offset].number - 1
+        updated = list(self.sources)
+        updated[left], updated[right] = updated[right], updated[left]
+        self.save_sources(self.sources, tuple(updated))
+
+    def action_unregister(self) -> None:
+        selected = self.active.selected
+        if selected is None or not self.active.registered:
+            return
+        original = self.sources
+        index = selected.number - 1
+
+        def confirm(accepted: bool | None) -> None:
+            if accepted:
+                self.save_sources(original, original[:index] + original[index + 1 :])
+
+        self.app.push_screen(UnregisterDialog(selected.source.name), confirm)
 
     def action_refresh_clients(self) -> None:
         self.refresh_list()
@@ -172,26 +358,24 @@ class SourceScreen(ManagementScreen):
         self.refresh_list()
 
     def refresh_list(self) -> None:
-        index = self.active.listing.highlighted
-        selected = (
-            self.active.sources[index]
-            if index is not None and self.active.sources
-            else None
-        )
+        selected = self.active.selected
         settings = self.store.load()
-        recent = self.api.extensions["recent_clients"].snapshot()
-        rows = source_summaries(settings, recent, self.search.value)
+        self.sources = settings.sources
+        recent = self.api.extensions["recent_requests"].snapshot()
+        rows = source_rows(settings, recent, self.search.value)
         self.registered.update_rows(rows, bool(settings.sources))
         self.recent.update_rows(rows, bool(recent))
-        if selected is not None and selected in self.active.sources:
-            self.select_section(self.active, self.active.sources.index(selected))
-        else:
-            self.select_section(
-                self.registered if self.registered.sources else self.recent, 0
-            )
+        if selected:
+            for index, row in enumerate(self.active.rows):
+                if row.recent is selected.recent and (
+                    row.recent is not None or row.source == selected.source
+                ):
+                    self.select_section(self.active, index)
+                    return
+        self.select_section(self.registered if self.registered.rows else self.recent, 0)
 
     def on_input_submitted(self) -> None:
-        self.active.listing.action_select()
+        self.action_open()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         group = (
@@ -199,8 +383,9 @@ class SourceScreen(ManagementScreen):
             if event.option_list is self.registered.listing
             else self.recent
         )
-        source = group.sources[event.option_index]
-        self.app.push_screen(SourceEditor(self.store, source, new=not group.registered))
+        self.select_section(group, event.option_index)
+        row = group.rows[event.option_index]
+        self.app.push_screen(SourceEditor(self.store, row.source, new=row.new))
 
 
 class SourceEditor(ManagementScreen):
@@ -211,10 +396,8 @@ class SourceEditor(ManagementScreen):
         ("f9", "unregister", "取消登记"),
     ]
     DEFAULT_CSS = """
-    SourceEditor Horizontal { height: 3; }
+    SourceEditor VerticalScroll Horizontal { height: 3; }
     SourceEditor Input, SourceEditor Select { width: 1fr; }
-    SourceEditor .actions { height: 1; }
-    SourceEditor .danger { dock: right; }
     SourceEditor .group-label { margin-top: 1; text-style: bold; }
     SourceEditor Horizontal Input:first-child { margin-right: 2; }
     """
@@ -234,8 +417,8 @@ class SourceEditor(ManagementScreen):
         )
 
     def compose(self) -> ComposeResult:
-        self.status = Static()
-        yield page_title(self.status)
+        self.status = Static(classes="page-title")
+        yield self.status
         with VerticalScroll():
             self.title_input = Input(self.initial.name)
             self.title_input.border_title = "来源名称"
@@ -278,9 +461,12 @@ class SourceEditor(ManagementScreen):
             self.headers_input.border_title = "其他请求头（TOML）"
             yield self.headers_input
         with Horizontal(classes="actions"):
-            yield ActionButton("保存", "save")
-            yield ActionButton("返回", "leave")
-            self.unregister = ActionButton("取消登记", "unregister", danger=True)
+            yield Shortcut("Ctrl+S", "保存", "save", id="save-source")
+            yield Shortcut("Esc", "返回", "leave", id="leave-source")
+            self.unregister = Shortcut(
+                "F9", "取消登记", "unregister", id="unregister-source"
+            )
+            self.unregister.add_class("danger")
             yield self.unregister
 
     def has_changes(self) -> bool:

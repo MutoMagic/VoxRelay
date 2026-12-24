@@ -135,7 +135,7 @@ def test_management_keys_after_help(client: FlaskClient) -> None:
         terminal = VoxRelay(app)
         async with terminal.run_test() as pilot:
             await pilot.press(*"/help", "enter")
-            for key, title in [("f3", "最近见过的客户端"), ("f4", "未设置")]:
+            for key, title in [("f3", "最近请求"), ("f4", "未设置")]:
                 await pilot.press(key)
                 await pilot.pause()
                 assert title in visible(terminal)
@@ -286,9 +286,24 @@ def test_mouse_completion_and_footer_panel(client: FlaskClient) -> None:
     async def run() -> None:
         terminal = VoxRelay(app)
         async with terminal.run_test(size=(80, 24)) as pilot:
+            prompt, footer = visible(terminal).splitlines()[-2:]
+            assert prompt.strip() == "❯ 输入 / 查看命令"
+            assert footer.startswith("Ctrl+P 操作面板  Tab 补全  ↑↓ 历史")
+            assert "Esc 收起" not in footer
+            assert footer.endswith("127.0.0.1:1234")
+            await pilot.click("#command-hints", offset=(1, 0))
+            assert terminal.focused is terminal.command and not terminal.command.value
             await pilot.press("slash")
+            expanded = visible(terminal).splitlines()[-1]
+            assert expanded.startswith("Ctrl+P 操作面板  Tab 补全  ↑↓ 选择  Esc 收起")
+            assert expanded.endswith("127.0.0.1:1234")
+            await pilot.press("escape")
+            assert visible(terminal).splitlines()[-1] == footer
+            await pilot.press("tab")
+            assert visible(terminal).splitlines()[-1] == expanded
             await pilot.hover("Suggestions", offset=(6, 1))
             await pilot.click("Suggestions", offset=(6, 1))
+            assert visible(terminal).splitlines()[-1] == footer
             await pilot.press("enter")
             assert "VoxRelay 正在运行" in visible_log(terminal)
             await pilot.click("#shortcuts", offset=(4, 0))
@@ -296,7 +311,7 @@ def test_mouse_completion_and_footer_panel(client: FlaskClient) -> None:
             assert "来源管理" in visible(terminal)
             await pilot.press("enter")
             await pilot.pause()
-            assert "最近见过的客户端" in visible(terminal)
+            assert "最近请求" in visible(terminal)
             await pilot.press("escape")
             await pilot.press("question_mark")
             assert "❯ ?" in visible(terminal)

@@ -7,6 +7,35 @@ from app import app
 from speech.terminal import VoxRelay
 
 
+def test_rule_footer_selection_and_delete_in_filter(client: FlaskClient) -> None:
+    async def run() -> None:
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("f4", "弹", "x")
+            edit = terminal.screen.query_one("#edit-rule")
+            delete = terminal.screen.query_one("#delete-rule")
+            assert edit.disabled and delete.disabled
+            await pilot.press("left", "delete")
+            assert not terminal.screen.is_modal
+            assert not edit.disabled and not delete.disabled
+            await pilot.press("delete")
+            assert "确认删除「弹幕」" in visible(terminal)
+            await pilot.press("escape")
+            await pilot.click(delete)
+            await pilot.pause()
+            assert "确认删除「弹幕」" in visible(terminal)
+            await pilot.press("escape")
+            await pilot.click(edit)
+            await pilot.pause()
+            assert "编辑「弹幕」" in visible(terminal)
+            await pilot.press("escape", "end", "幕", "机")
+            await pilot.click("#new-rule", offset=(7, 0))
+            await pilot.pause()
+            assert "编辑「弹幕机」" in visible(terminal)
+
+    asyncio.run(run())
+
+
 def test_list_and_command_share_filter(client: FlaskClient) -> None:
     async def run() -> None:
         terminal = VoxRelay(app)
@@ -199,9 +228,12 @@ def test_rule_actions_by_mouse(client, edge_requests):
             await pilot.click(OptionList, offset=(3, 1))
             await pilot.pause()
             assert "编辑「默认」" in visible(terminal)
+            assert not terminal.screen.query("PageHelp")
+            assert "Ctrl+S 保存  Esc 返回" in visible(terminal)
             await click("append_space")
             assert "未保存" in visible(terminal)
-            await click("save")
+            await pilot.click("#save-rule")
+            await pilot.pause()
             assert "已保存" in visible(terminal)
             await click("preview")
             await pilot.press("甲")
@@ -209,7 +241,8 @@ def test_rule_actions_by_mouse(client, edge_requests):
             assert "最终文本 · 甲" in visible(terminal)
             assert not edge_requests
             await click("back")
-            await click("leave")
+            await pilot.click("#leave-rule")
+            await pilot.pause()
             assert "合并空白" in visible(terminal)
 
     asyncio.run(run())

@@ -9,7 +9,7 @@ from app import app
 from speech.terminal import VoxRelay
 
 
-def test_recent_clients_are_bounded_and_filterable(client: FlaskClient, edge_requests):
+def test_recent_requests_are_bounded_and_filterable(client: FlaskClient, edge_requests):
     for i in range(21):
         client.get(
             "/v1/audio/speech?input=test", headers={"User-Agent": f"Studio{i:02}/1.0"}
@@ -20,8 +20,8 @@ def test_recent_clients_are_bounded_and_filterable(client: FlaskClient, edge_req
         async with terminal.run_test(size=(100, 36)) as pilot:
             await pilot.press("f3")
             listing = visible(terminal)
-            assert "最近见过的客户端" in listing
-            assert re.search(r"Studio20.*GET.*\d\d:\d\d:\d\d", listing)
+            assert "最近请求" in listing
+            assert re.search(r"Studio20.*test.*\d\d:\d\d:\d\d", listing)
             assert "Studio00" not in listing
             await pilot.press("pagedown", "pagedown")
             await pilot.pause()
@@ -52,7 +52,7 @@ def test_register_rename_restart_and_unregister(
     client: FlaskClient, edge_requests, tmp_path, monkeypatch
 ):
     from speech.config import ConfigStore
-    from speech.sources import RecentClients
+    from speech.sources import RecentRequests
 
     text = "弹幕：  欢迎来到 C++ 直播间！"
     live = "旦幕 欢迎来到 C++ 直播间！"
@@ -83,22 +83,27 @@ def test_register_rename_restart_and_unregister(
         async with terminal.run_test(size=(110, 24)) as pilot:
             await asyncio.to_thread(speak)
             await pilot.pause()
-            assert "Danmaku/1.0 [默认] " + text in visible(terminal)
+            assert "Danmaku [默认] " + text in visible(terminal)
             await pilot.press("f3")
-            assert "Read Aloud" in visible(terminal)
+            assert "浏览器扩展 hdhinadi" in visible(terminal)
             await pilot.press("enter")
-            assert "弹幕机" in visible(terminal)
+            assert "Danmaku" in visible(terminal)
+            assert "登记为来源" in visible(terminal)
+            assert "Ctrl+S 保存  Esc 返回" in visible(terminal)
+            assert "F9 取消登记" not in visible(terminal)
+            assert not terminal.screen.query("PageHelp")
             await pilot.press(
                 "home", "ctrl+k", *"Studio", "tab", "enter", "end", "enter", "ctrl+s"
             )
             assert "Studio" in visible(terminal)
+            assert "F9 取消登记" in visible(terminal)
             await pilot.press("escape", "escape")
             await asyncio.to_thread(speak)
             await pilot.pause()
             assert "Studio [弹幕] " + live in visible(terminal)
-            assert visible(terminal).count("Read Aloud [默认] " + text) == 2
+            assert visible(terminal).count("浏览器扩展 hdhinadi [默认] " + text) == 2
 
-        monkeypatch.setitem(app.extensions, "recent_clients", RecentClients())
+        monkeypatch.setitem(app.extensions, "recent_requests", RecentRequests())
         monkeypatch.setitem(
             app.config, "CONFIG_STORE", ConfigStore(tmp_path / "voxrelay.toml")
         )
@@ -106,7 +111,7 @@ def test_register_rename_restart_and_unregister(
         async with terminal.run_test(size=(110, 24)) as pilot:
             await pilot.press("f3")
             assert "Studio" in visible(terminal)
-            assert "Read Aloud" not in visible(terminal)
+            assert "浏览器扩展 hdhinadi" not in visible(terminal)
             await pilot.press("escape")
             await asyncio.to_thread(speak)
             await pilot.pause()
@@ -115,7 +120,7 @@ def test_register_rename_restart_and_unregister(
             await pilot.press("f3", "enter", "f9", "escape")
             await asyncio.to_thread(speak)
             await pilot.pause()
-            assert "Danmaku/1.0 [默认] " + text in visible(terminal)
+            assert "Danmaku [默认] " + text in visible(terminal)
 
     asyncio.run(run())
     assert edge_requests == [
@@ -189,7 +194,7 @@ def test_query_names_and_add_custom_header(client, edge_requests, caplog):
             )
 
     asyncio.run(run())
-    for device, expected in [("B", "Reader/3.0"), ("A", "Reader")]:
+    for device, expected in [("B", "Reader"), ("A", "Reader")]:
         caplog.clear()
         client.get(
             "/v1/audio/speech?input=test",
@@ -249,9 +254,13 @@ def test_manage_source_with_mouse(client, tmp_path):
                 raise AssertionError(visible(terminal))
 
             await pilot.press("f3")
-            assert "跟随默认（当前为「默认」）" in visible(terminal)
+            assert "跟随默认" in visible(terminal)
             await click("Reader")
             form = visible(terminal)
+            assert "跟随默认（当前为「默认」）" in form
+            assert not terminal.screen.query("PageHelp")
+            assert "Ctrl+S 保存  Esc 返回" in form
+            assert "F9 取消登记" in form
             assert (
                 form.index("来源名称")
                 < form.index("使用的规则集")
@@ -263,9 +272,140 @@ def test_manage_source_with_mouse(client, tmp_path):
             assert "Readerx" in path.read_text("utf8")
             await click("返回")
             assert "来源管理" in visible(terminal)
+            await click("Readerx")
+            await pilot.press("end", "x")
+            await click("取消登记")
+            assert "尚有修改未保存" in visible(terminal)
+            await pilot.press("escape")
+            assert "Readerx" in path.read_text("utf8")
 
     asyncio.run(run((80, 24)))
     asyncio.run(run((120, 30)))
+
+
+def test_source_columns_and_context_actions(client, tmp_path, edge_requests):
+    path = tmp_path / "voxrelay.toml"
+    original = '[[sources]]\nname="朗读"\nmethod="POST"\norigin="' + "a" * 100 + '"\n'
+    path.write_text(original, encoding="utf8")
+    client.get(
+        "/v1/audio/speech",
+        query_string={"input": "test\n第二行" + "很长" * 50 + "needle"},
+        headers={"User-Agent": "Studio/1"},
+    )
+
+    def columns(output, *labels):
+        rows = output.splitlines()[5:]
+        return {
+            cell_len(next(line for line in rows if label in line).split(label)[0])
+            for label in labels
+        }
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("f3")
+            for width, height in ((80, 24), (120, 30)):
+                await pilot.resize_terminal(width, height)
+                await pilot.pause()
+                output = visible(terminal)
+                lines = output.splitlines()
+                for title, first_row in (
+                    ("已登记来源", "朗读"),
+                    ("最近请求", "Studio"),
+                ):
+                    header = next(i for i, line in enumerate(lines) if title in line)
+                    assert not lines[header - 1].strip()
+                    assert first_row in lines[header + 1]
+                assert (
+                    "匹配条件" not in output
+                    and "POST" not in output
+                    and "aaa" not in output
+                )
+                assert len(columns(output, "使用的规则集", "跟随默认")) == 1
+                assert len(columns(output, "请求内容", "test 第二行")) == 1
+                assert "…" in output and "needle" not in output
+                assert "GET" not in output and "Studio/1" not in output
+                stamp = re.search(r"\d\d:\d\d:\d\d", output)
+                assert stamp and len(columns(output, "请求时间", stamp.group())) == 1
+                assert " · " not in output and "登记为来源" not in output
+                assert "F9 取消登记" in output
+            await pilot.press(*"needle")
+            assert "Studio" in visible(terminal) and "朗读" not in visible(terminal)
+            await pilot.press("home", "ctrl+k", *"aaa")
+            assert "朗读" in visible(terminal) and "Studio" not in visible(terminal)
+            await pilot.press("home", "ctrl+k", "down")
+            assert "Enter 登记  F5 刷新  Esc 返回" in visible(terminal)
+            assert "取消登记" not in visible(terminal)
+            await pilot.press("ctrl+up", "f9")
+            assert not terminal.screen.is_modal
+            assert path.read_text("utf8") == original
+            await pilot.press("tab", "down")
+            assert "Enter 登记" in visible(terminal)
+            await pilot.press("up")
+            assert "Enter 打开" in visible(terminal)
+            await pilot.press("down")
+            assert "Enter 登记" in visible(terminal)
+            await pilot.click("#open-source")
+            await pilot.pause()
+            assert "登记为来源" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_reorder_and_unregister_selected_source(client, tmp_path):
+    path = tmp_path / "voxrelay.toml"
+    path.write_text(
+        '[[sources]]\nname="Demo1"\n[[sources]]\nname="Other"\n[[sources]]\nname="Demo2"\n',
+        encoding="utf8",
+    )
+
+    def names():
+        return [source.name for source in app.config["CONFIG_STORE"].load().sources]
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("f3", *"Demo")
+            assert "Ctrl+↑↓ 调整顺序" in visible(terminal)
+            await pilot.click("#reorder-hint")
+            assert names() == ["Demo1", "Other", "Demo2"]
+            await pilot.press("ctrl+down", "ctrl+down")
+            assert names() == ["Demo2", "Other", "Demo1"]
+            await pilot.press("ctrl+up", "ctrl+up")
+            assert names() == ["Demo1", "Other", "Demo2"]
+            await pilot.press("down", "f9")
+            assert "确认取消「Demo2」的来源登记" in visible(terminal)
+            await pilot.press("enter")
+            assert names() == ["Demo1", "Other", "Demo2"]
+            await pilot.click("#unregister-selected", offset=(4, 0))
+            await pilot.pause()
+            assert "确认取消「Demo2」的来源登记" in visible(terminal)
+            await pilot.press("down", "enter")
+            assert names() == ["Demo1", "Other"]
+            assert "Demo2" not in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_source_actions_do_not_overwrite_external_changes(client, tmp_path):
+    path = tmp_path / "voxrelay.toml"
+    original = '[[sources]]\nname="First"\n[[sources]]\nname="Second"\n'
+    path.write_text(original, encoding="utf8")
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test() as pilot:
+            await pilot.press("f3")
+            changed = original.replace("First", "Updated")
+            path.write_text(changed, encoding="utf8")
+            await pilot.press("ctrl+down")
+            assert path.read_text("utf8") == changed
+            await pilot.press("f5", "f9")
+            path.write_text(original, encoding="utf8")
+            await pilot.press("down", "enter")
+            assert path.read_text("utf8") == original
+
+    asyncio.run(run())
 
 
 def test_empty_sources_and_unmatched_filter(client, edge_requests):
@@ -281,11 +421,15 @@ def test_empty_sources_and_unmatched_filter(client, edge_requests):
             assert (
                 line("已登记来源")
                 < line("暂无已登记来源")
-                < line("最近见过的客户端")
+                < line("最近请求")
                 < line("暂无请求记录")
             )
-            assert line("最近见过的客户端") >= size[1] // 2 - 1
-            assert "最近请求时间" not in visible(terminal)
+            assert line("最近请求") >= size[1] // 2 - 1
+            assert "请求时间" not in visible(terminal)
+            open_source = terminal.screen.query_one("#open-source")
+            assert open_source.disabled
+            await pilot.click(open_source)
+            assert terminal.focused is terminal.screen.query_one("Input")
             await pilot.press("enter")
             await asyncio.to_thread(
                 client.get,
@@ -294,9 +438,56 @@ def test_empty_sources_and_unmatched_filter(client, edge_requests):
             )
             await pilot.press("f5")
             await pilot.pause()
-            assert "Sample" in visible(terminal) and "最近请求时间" in visible(terminal)
+            assert "Sample" in visible(terminal) and "请求时间" in visible(terminal)
+            assert not open_source.disabled
             await pilot.press("x")
-            assert "没有匹配的客户端" in visible(terminal)
+            assert "没有匹配的请求" in visible(terminal)
             assert "暂无已登记来源" in visible(terminal)
+            assert open_source.disabled
 
     asyncio.run(run((80, 24)))
+
+
+def test_recent_requests_follow_current_matches(client, tmp_path, edge_requests):
+    path = tmp_path / "voxrelay.toml"
+    path.write_text(
+        '[[sources]]\nname="Reader"\nheaders={X-Device="A"}\nruleset="弹幕"\n',
+        encoding="utf8",
+    )
+    for device in ("A", "B", "B"):
+        client.get(
+            "/v1/audio/speech",
+            query_string={"input": "弹幕：  原文"},
+            headers={"User-Agent": "Reader/2.0", "X-Device": device},
+        )
+    assert edge_requests[0][0] != "弹幕：  原文"
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("f3", "down")
+            output = visible(terminal)
+            assert output.count("弹幕：  原文") == 3
+            assert "Enter 登记" in output
+            await pilot.press("down", "down")
+            assert "Enter 打开" in visible(terminal)
+            assert "F9 取消登记" not in visible(terminal)
+            await pilot.press("up")
+            assert "Enter 登记" in visible(terminal)
+            await pilot.press("down", "enter")
+            assert "来源设置" in visible(terminal)
+            await pilot.press("end", "X", "ctrl+s", "escape")
+            assert visible(terminal).count("ReaderX") == 2
+            assert "Enter 打开" in visible(terminal)
+            await pilot.press("up", "up", "up", "f9", "down", "enter")
+            assert "ReaderX" not in visible(terminal)
+            assert "Enter 登记" in visible(terminal)
+            await pilot.press("enter")
+            assert "登记为来源" in visible(terminal)
+            await pilot.press("ctrl+s", "escape")
+            assert "Enter 打开" in visible(terminal)
+            assert visible(terminal).count("弹幕：  原文") == 3
+            await pilot.press("enter")
+            assert "来源设置" in visible(terminal)
+
+    asyncio.run(run())

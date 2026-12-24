@@ -169,12 +169,10 @@ def create_speech() -> ResponseReturnValue:
 
     try:
         settings = current_app.config["CONFIG_STORE"].load()
-        identifier = current_app.extensions["recent_clients"].record(
-            request.method, request.headers
+        entry = current_app.extensions["recent_requests"].record(
+            request.method, request.headers, text
         )
-        source = match_source(
-            settings.sources, request.method, request.headers, current_app.logger
-        )
+        source = match_source(settings.sources, entry, current_app.logger)
         selected = source.ruleset if source else None
         ruleset: RuleSet = settings.rulesets[selected or settings.default]
         text, voice, rate = settings.prepare(ruleset, text, voice, rate)
@@ -203,7 +201,7 @@ def create_speech() -> ResponseReturnValue:
             "微软 Edge 未能生成音频。", status=502, error_type="server_error"
         )
 
-    client = source.name if source else identifier
+    client = source.name if source else entry.candidate.name
     current_app.logger.debug("%s %s", voice, rate)
     current_app.logger.info("%s [%s] %s", client, ruleset.name, text)
     return Response(audio, mimetype="audio/mpeg")

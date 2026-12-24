@@ -12,7 +12,14 @@ from textual.widgets import Checkbox, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from speech.config import ConfigStore, Settings
-from speech.controls import LIST_NAVIGATION, ActionButton, ManagementScreen, page_title
+from speech.controls import (
+    LIST_NAVIGATION,
+    ActionButton,
+    ManagementScreen,
+    Shortcut,
+    key_hints,
+    page_title,
+)
 from speech.preview import Preview, preview
 from speech.rules import CollapseWhitespace, Reference, Replace, RuleSet, Step
 from speech.sources import Source
@@ -61,7 +68,7 @@ class DeleteDialog(ModalScreen[DeleteChoice]):
             yield Static(self.title_text, markup=False)
             yield OptionList(*(Text(label) for label in self.choices))
             yield ActionButton("返回", "app.pop_screen")
-            yield Static("Enter 选择 · Esc 返回", classes="hint")
+            yield Static(key_hints("Enter 选择", "Esc 返回"), classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(list(self.choices.values())[event.option_index])
@@ -143,7 +150,7 @@ class RuleList(ManagementScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "返回"),
         ("ctrl+n", "new_rule", "新建"),
-        ("delete", "delete_rule", "删除"),
+        Binding("delete", "delete", "删除", priority=True),
         *LIST_NAVIGATION,
     ]
 
@@ -153,29 +160,26 @@ class RuleList(ManagementScreen):
 
     DEFAULT_CSS = """
     RuleList OptionList { width: 38%; height: 1fr; margin-right: 2; }
-    RuleList .rule-actions { height: 1; }
-    RuleList .danger { dock: right; }
     """
 
     def compose(self) -> ComposeResult:
-        yield page_title("规则集")
+        yield Static("规则集", classes="page-title")
         self.query_input = Input(placeholder="输入名称筛选或新建")
         self.names: list[str] = []
         self.options = OptionList()
         self.details = RulePreview()
         yield self.query_input
         yield Horizontal(self.options, self.details)
-        yield toolbar(
-            ActionButton("新建", "new_rule"),
-            ActionButton("返回", "app.pop_screen"),
-            ActionButton("删除", "delete_rule", danger=True),
-        ).add_class("bottom-actions")
-
-    def page_entries(self) -> list[tuple[str, str, str]]:
-        return [
-            ("编辑选中项", "Enter", "open" if self.names else ""),
-            *super().page_entries(),
-        ]
+        with Horizontal(classes="actions"):
+            self.edit_rule = Shortcut("Enter", "编辑", "open", id="edit-rule")
+            yield self.edit_rule
+            yield Shortcut("Ctrl+N", "新建", "new_rule", id="new-rule")
+            yield Shortcut("Esc", "返回", "app.pop_screen", id="leave-rules")
+            self.delete_rule = Shortcut(
+                "Delete", "删除", "delete_rule", id="delete-rule"
+            )
+            self.delete_rule.add_class("danger")
+            yield self.delete_rule
 
     def action_open(self) -> None:
         self.options.action_select()
@@ -188,6 +192,7 @@ class RuleList(ManagementScreen):
 
     def update_preview(self) -> None:
         index = self.options.highlighted
+        self.edit_rule.disabled = self.delete_rule.disabled = index is None
         rule = self.settings.rulesets[self.names[index]] if index is not None else None
         self.details.show_rule(self.settings, rule)
 
@@ -214,6 +219,15 @@ class RuleList(ManagementScreen):
         )
 
         self.update_preview()
+
+    def action_delete(self) -> None:
+        field = self.query_input
+        if field.has_focus and (
+            not field.selection.is_empty or field.cursor_position < len(field.value)
+        ):
+            field.action_delete_right()
+        else:
+            self.action_delete_rule()
 
     def action_delete_rule(self) -> None:
         index = self.options.highlighted
@@ -259,7 +273,7 @@ class RuleList(ManagementScreen):
         self.app.push_screen(RuleEditor(self.store, self.settings, RuleSet(name)))
 
     def on_input_submitted(self) -> None:
-        self.options.action_select()
+        self.action_open()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         rule = self.settings.rulesets[self.names[event.option_index]]
@@ -288,7 +302,9 @@ class VoicePicker(ModalScreen[str]):
                 *(f"{label}，{name}）" for name, label in VOICES.items()), "跟随全局"
             )
             yield ActionButton("返回", "app.pop_screen")
-            yield Static("↑↓ 选择 · Enter 确认 · Esc 返回手动输入", classes="hint")
+            yield Static(
+                key_hints("↑↓ 选择", "Enter 确认", "Esc 返回手动输入"), classes="hint"
+            )
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss([*VOICES, ""][event.option_index])
@@ -314,7 +330,7 @@ class ReplaceDialog(ModalScreen[Replace]):
             yield toolbar(
                 ActionButton("确认", "confirm"), ActionButton("取消", "app.pop_screen")
             )
-            yield Static("Enter 下一项 / 确认 · Esc 取消", classes="hint")
+            yield Static(key_hints("Enter 下一项 / 确认", "Esc 取消"), classes="hint")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input is self.old and self.old.value:
@@ -351,7 +367,7 @@ class ImportMode(ModalScreen[str]):
                 "引用 · 只跟随对方的文本预处理", "复制 · 导入一份可编辑的副本"
             )
             yield ActionButton("返回", "app.pop_screen")
-            yield Static("↑↓ 选择 · Enter 确认 · Esc 返回", classes="hint")
+            yield Static(key_hints("↑↓ 选择", "Enter 确认", "Esc 返回"), classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(("reference", "copy")[event.option_index])
@@ -382,7 +398,7 @@ class ImportPicker(ModalScreen[str]):
             yield Static(f"选择{kind}目标")
             yield OptionList(*(self.option(name) for name in self.names))
             yield ActionButton("返回", "app.pop_screen")
-            yield Static("↑↓ 选择 · Enter 确认 · Esc 返回", classes="hint")
+            yield Static(key_hints("↑↓ 选择", "Enter 确认", "Esc 返回"), classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(self.names[event.option_index])
@@ -412,7 +428,9 @@ class CopyDialog(ModalScreen[bool]):
             yield toolbar(
                 ActionButton("确认", "confirm"), ActionButton("取消", "app.pop_screen")
             )
-            yield Static("空格切换 · Enter 确认 · Esc 取消", classes="hint")
+            yield Static(
+                key_hints("空格 切换", "Enter 确认", "Esc 取消"), classes="hint"
+            )
 
     def on_mount(self) -> None:
         self.on_checkbox_changed()
@@ -468,7 +486,7 @@ class LeaveDialog(ModalScreen[str]):
         with Vertical(classes="dialog"):
             yield Static("尚有修改未保存")
             yield OptionList("取消", "放弃修改", "保存")
-            yield Static("↑↓ 选择 · Enter 确认 · Esc 取消", classes="hint")
+            yield Static(key_hints("↑↓ 选择", "Enter 确认", "Esc 取消"), classes="hint")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(("cancel", "discard", "save")[event.option_index])
@@ -539,8 +557,7 @@ class StepHelp(ModalScreen[None]):
     DEFAULT_CSS = """
     StepHelp { align: center middle; }
     StepHelp Vertical { width: 54; max-width: 100%; height: auto; background: $surface; border: round $accent; padding: 1 2; }
-    StepHelp #close-help { margin-top: 1; width: auto; align-horizontal: right; pointer: pointer; }
-    StepHelp HorizontalGroup { align-horizontal: right; }
+    StepHelp HorizontalGroup { margin-top: 1; align-horizontal: right; }
     """
 
     def compose(self) -> ComposeResult:
@@ -550,7 +567,7 @@ class StepHelp(ModalScreen[None]):
                 "Enter      编辑字面替换，或将引用转为副本\nCtrl+↑↓    移动选中的步骤\nDelete     移除选中的步骤\nF2         引用或复制其他规则集的步骤"
             )
             with HorizontalGroup():
-                yield Static("[@click=app.pop_screen]Esc 关闭[/]", id="close-help")
+                yield Shortcut("Esc", "关闭", "app.pop_screen", id="close-help")
 
 
 class RuleEditor(ManagementScreen):
@@ -574,7 +591,7 @@ class RuleEditor(ManagementScreen):
     RuleEditor OptionList { height: 1fr; }
     RuleEditor .danger { dock: right; }
     RuleEditor Checkbox { width: auto; margin-left: 2; }
-    RuleEditor #steps-title { text-style: bold; }
+    RuleEditor #steps-title > Static:first-child { width: auto; margin-right: 2; text-style: bold; }
     RuleEditor Input { width: 1fr; }
     RuleEditor .page-title { text-style: bold; }
     """
@@ -597,7 +614,7 @@ class RuleEditor(ManagementScreen):
         self.is_default = settings.default == rule.name
 
     def compose(self) -> ComposeResult:
-        yield page_title(f"编辑「{self.rule.name}」")
+        yield Static(f"编辑「{self.rule.name}」", markup=False, classes="page-title")
         self.rate = Input(
             value=self.rule.rate or "", placeholder="如 +20%，留空跟随全局", id="rate"
         )
@@ -622,10 +639,9 @@ class RuleEditor(ManagementScreen):
         )
         voice_actions.id = "voice-actions"
         yield voice_actions
-        yield Static(
-            "预处理步骤    [@click=screen.step_help][dim]? 步骤操作[/][/]",
-            id="steps-title",
-        )
+        with HorizontalGroup(id="steps-title"):
+            yield Static("预处理步骤")
+            yield Shortcut("?", "步骤操作", "step_help")
         yield toolbar(
             ActionButton("字面替换", "add_replace"),
             ActionButton("合并空白", "append_space"),
@@ -638,22 +654,9 @@ class RuleEditor(ManagementScreen):
         yield self.step_list
         self.status = Static("未保存" if self.saved is None else "", markup=False)
         yield self.status
-        yield toolbar(
-            ActionButton("保存", "save"), ActionButton("返回", "leave")
-        ).add_class("bottom-actions")
-
-    def page_entries(self) -> list[tuple[str, str, str]]:
-        index = self.step_list.highlighted
-        editable = index is not None and isinstance(
-            self.steps[index], (Replace, Reference)
-        )
-        return [
-            ("编辑选中步骤", "Enter", "edit_step" if editable else ""),
-            *super().page_entries(),
-        ]
-
-    def action_edit_step(self) -> None:
-        self.step_list.action_select()
+        with HorizontalGroup(classes="actions"):
+            yield Shortcut("Ctrl+S", "保存", "save", id="save-rule")
+            yield Shortcut("Esc", "返回", "leave", id="leave-rule")
 
     def action_step_help(self) -> None:
         self.app.push_screen(StepHelp())

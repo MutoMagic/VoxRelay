@@ -17,23 +17,37 @@ LIST_NAVIGATION = (
 )
 
 
-class PageHelp(Static):
-    DEFAULT_CSS = """
-    PageHelp { width: 3; text-align: center; pointer: pointer; text-style: bold; }
-    PageHelp:hover { background: $surface-lighten-2; }
+def key_hints(*hints: str) -> str:
+    return "  ".join(hints)
 
+
+class Shortcut(Static):
+    """A clickable key and label, distinct from keyboard-only hints."""
+
+    DEFAULT_CSS = """
+    Shortcut { width: auto; color: $text-muted; pointer: pointer; }
+    Shortcut:hover { background: $surface-lighten-2; }
     """
 
-    def __init__(self) -> None:
-        super().__init__("?")
+    def __init__(self, key: str, label: str, action: str, *, id: str | None = None):
+        text = Text(key, style="bold #ffffff")
+        super().__init__(Text.assemble(text, f" {label}" if label else ""), id=id)
+        self.action = action
 
     async def on_click(self) -> None:
-        await self.screen.run_action("page_help")
+        await self.screen.run_action(self.action)
 
 
-def page_title(title: str | Static) -> HorizontalGroup:
+class PageHelp(Shortcut):
+    DEFAULT_CSS = "PageHelp { width: 3; text-align: center; }"
+
+    def __init__(self) -> None:
+        super().__init__("?", "", "page_help")
+
+
+def page_title(title: str) -> HorizontalGroup:
     return HorizontalGroup(
-        Static(title, markup=False) if isinstance(title, str) else title,
+        Static(title, markup=False),
         PageHelp(),
         classes="page-title",
     )
@@ -49,6 +63,11 @@ class ManagementScreen(Screen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("question_mark", "page_help", show=False)
     ]
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "page_help":
+            return bool(self.query(PageHelp))
+        return super().check_action(action, parameters)
 
     def page_entries(self) -> list[tuple[str, str, str]]:
         entries = []
@@ -69,12 +88,7 @@ class ManagementScreen(Screen[None]):
             if action and self.app.screen is self:
                 await self.run_action(action)
 
-        browsing = any(
-            binding.key == "pageup" for binding in Binding.make_bindings(self.BINDINGS)
-        )
-        self.app.push_screen(
-            ActionPanel(entries, local=True, browsing=browsing), execute
-        )
+        self.app.push_screen(ActionPanel(entries, local=True), execute)
 
     def on_mount(self) -> None:
         self.size_warning = Static(id="size-warning")
@@ -118,8 +132,13 @@ MANAGEMENT_CSS = """
 .page-title > Static:first-child { width: 1fr; }
 ManagementScreen > * { margin: 0 2; }
 ManagementScreen > .page-title { margin: 1 2 0 2; }
-ManagementScreen > .actions, RuleList > .bottom-actions { margin: 1 2; }
-RuleEditor > .bottom-actions, ManagementScreen > ActionButton { margin: 0 2 1 2; }
+ManagementScreen > .actions { height: 1; margin: 1 2; }
+ManagementScreen > .actions Shortcut { margin-right: 2; }
+ManagementScreen > .actions Shortcut.danger { dock: right; margin-right: 0; color: $error; }
+ManagementScreen > .actions Shortcut:disabled {
+    opacity: 50%; color: $text-muted; pointer: default; background: transparent;
+}
+RuleEditor > .actions, ManagementScreen > ActionButton { margin: 0 2 1 2; }
 RuleEditor > #voice-actions, RuleEditor > #steps-title { margin: 1 2 0 2; }
 DraftPreview > Input, DraftPreview > .rule-actions { margin: 0 2 1 2; }
 ModalScreen { padding: 0; align: center middle; background: $background 94%; }
@@ -173,8 +192,6 @@ class ActionPanel(ModalScreen[str]):
     ActionPanel .heading { text-style: bold; color: $accent; }
     ActionPanel HorizontalGroup, ActionPanel OptionList { margin-top: 1; }
     ActionPanel #navigation { width: 1fr; color: $text-muted; }
-    ActionPanel #close-panel { width: auto; pointer: pointer; }
-    ActionPanel #close-panel:hover { background: $surface-lighten-2; }
     """
 
     def __init__(
@@ -182,11 +199,9 @@ class ActionPanel(ModalScreen[str]):
         entries: list[tuple[str, str, str]],
         *,
         local: bool = False,
-        browsing: bool = False,
     ):
         super().__init__()
         self.local = local
-        self.browsing = browsing
         self.entries = entries
         self.search = Input(placeholder="搜索操作或快捷键")
         self.options = OptionList(compact=True)
@@ -200,15 +215,14 @@ class ActionPanel(ModalScreen[str]):
                 yield self.search
             yield self.options
             yield Static("没有匹配项", id="empty")
-            if self.browsing:
-                yield Static("↑↓ 选择列表项    PgUp/PgDn 翻页", classes="hint")
             with HorizontalGroup():
                 yield self.navigation
-                yield Static("[@click=app.pop_screen]Esc 关闭[/]", id="close-panel")
+                yield Shortcut("Esc", "关闭", "app.pop_screen", id="close-panel")
 
     def on_mount(self) -> None:
         (self.options if self.local else self.search).focus()
-        self.call_after_refresh(self.filter_entries)
+        # Populate the rows before the first layout so the close shortcut stays put.
+        self.filter_entries()
 
     def on_resize(self) -> None:
         self.call_after_refresh(self.filter_entries)
@@ -219,7 +233,7 @@ class ActionPanel(ModalScreen[str]):
     def filter_entries(self) -> None:
         query = self.search.value.strip().casefold()
         self.rows = []
-        width = max(1, self.options.size.width - 1)
+        width = self.options.size.width
         items: list[Option] = []
         group = ""
         for name, key, action in self.entries:
@@ -237,11 +251,14 @@ class ActionPanel(ModalScreen[str]):
                     )
                     self.rows.append(("", "", ""))
             self.rows.append((name, key, action))
+            label = (
+                set_cell_size(name, max(1, width - 1 - cell_len(key)))
+                if width
+                else name + "  "
+            )
             items.append(
                 Option(
-                    Text.assemble(
-                        set_cell_size(name, max(1, width - cell_len(key))), (key, "dim")
-                    ),
+                    Text.assemble(label, (key, "dim")),
                     disabled=not action,
                 )
             )
@@ -253,8 +270,10 @@ class ActionPanel(ModalScreen[str]):
         self.update_navigation()
 
     def update_navigation(self) -> None:
-        paging = "    PgUp/PgDn 翻页" if len(self.rows) > 14 else ""
-        self.navigation.update("↑↓ 选择    Enter 执行" + paging if self.rows else "")
+        hints = ["↑↓ 选择", "Enter 执行"]
+        if len(self.rows) > 14:
+            hints.append("PgUp/PgDn 翻页")
+        self.navigation.update(key_hints(*hints) if self.rows else "")
 
     async def action_move(self, direction: str) -> None:
         await self.options.run_action(direction)

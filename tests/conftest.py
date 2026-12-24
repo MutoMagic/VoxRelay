@@ -10,7 +10,7 @@ from app import app
 from speech import speech_synthesis
 from speech.config import ConfigStore
 from speech.rules import RuleSet
-from speech.sources import RecentClients
+from speech.sources import RecentRequests
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FlaskClient:
         app.config, "CONFIG_STORE", ConfigStore(tmp_path / "voxrelay.toml", app.logger)
     )
     monkeypatch.setattr(speech_synthesis, "CACHE_STORE", {})
-    monkeypatch.setitem(app.extensions, "recent_clients", RecentClients())
+    monkeypatch.setitem(app.extensions, "recent_requests", RecentRequests())
     return app.test_client()
 
 
