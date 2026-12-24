@@ -14,6 +14,9 @@ from speech.sources import RecentClients
 from speech.terminal import VoxRelay
 
 app = Flask(__name__)
+app.config["CORS_ALLOWED_ORIGINS"] = (
+    "chrome-extension://hdhinadidafjejdhmfkjgnolgimiaplp",
+)
 app.extensions["recent_clients"] = RecentClients()
 app.config["CONFIG_STORE"] = ConfigStore(Path("voxrelay.toml"), app.logger)
 cast(DefaultJSONProvider, app.json).ensure_ascii = False

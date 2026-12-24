@@ -2,7 +2,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 from flask.typing import ResponseReturnValue
 
 from speech.rules import DEFAULT_VOICE, EDGE_VOICE_NAME, PreprocessingError, RuleSet
-from speech.sources import READ_ALOUD_ORIGIN, match_source
+from speech.sources import match_source
 from speech.speech_synthesis import InvalidVoice, SynthesisError, synthesize
 
 openai_compat = Blueprint("openai_compat", __name__, url_prefix="/v1")
@@ -33,11 +33,12 @@ def log_request() -> None:
 
 
 @openai_compat.after_app_request
-def allow_read_aloud(response: Response) -> Response:
+def allow_configured_origins(response: Response) -> Response:
     if request.path.startswith("/v1/"):
         response.vary.add("Origin")
-        if request.headers.get("Origin") == READ_ALOUD_ORIGIN:
-            response.headers["Access-Control-Allow-Origin"] = READ_ALOUD_ORIGIN
+        origin = request.headers.get("Origin")
+        if origin and origin in current_app.config["CORS_ALLOWED_ORIGINS"]:
+            response.headers["Access-Control-Allow-Origin"] = origin
             if request.method == "OPTIONS":
                 response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
                 response.headers["Access-Control-Allow-Headers"] = (
