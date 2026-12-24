@@ -96,7 +96,9 @@ def test_register_rename_restart_and_unregister(
                 "home", "ctrl+k", *"Studio", "tab", "enter", "end", "enter", "ctrl+s"
             )
             assert "Studio" in visible(terminal)
-            assert "F9 取消登记" in visible(terminal)
+            assert "取消登记" not in visible(terminal)
+            await pilot.press("f9")
+            assert "来源设置" in visible(terminal)
             await pilot.press("escape", "escape")
             await asyncio.to_thread(speak)
             await pilot.pause()
@@ -117,7 +119,7 @@ def test_register_rename_restart_and_unregister(
             await pilot.pause()
             assert "Studio [弹幕] " + live in visible(terminal)
             assert "命中 Studio" in visible(terminal)
-            await pilot.press("f3", "enter", "f9", "escape")
+            await pilot.press("f3", "f9", "down", "enter", "escape")
             await asyncio.to_thread(speak)
             await pilot.pause()
             assert "Danmaku [默认] " + text in visible(terminal)
@@ -217,7 +219,7 @@ def test_rename_preserves_source_table(client, tmp_path):
     asyncio.run(run())
 
 
-def test_unregister_checks_unsaved_changes(client, tmp_path):
+def test_f9_only_unregisters_from_source_list(client, tmp_path):
     path = tmp_path / "voxrelay.toml"
     original = '[[sources]]\nname = "old"\n'
     path.write_text(original, encoding="utf8")
@@ -225,13 +227,19 @@ def test_unregister_checks_unsaved_changes(client, tmp_path):
     async def run():
         terminal = VoxRelay(app)
         async with terminal.run_test() as pilot:
-            await pilot.press("f3", "enter", "home", "ctrl+k", "f9")
+            await pilot.press("f3", "enter", "f9")
+            assert "来源设置" in visible(terminal)
+            assert "取消登记" not in visible(terminal)
+            assert path.read_text("utf8") == original
+            await pilot.press("end", "x", "f9")
+            assert "未保存" in visible(terminal)
+            assert not terminal.screen.is_modal
+            await pilot.press("escape")
             assert "放弃修改" in visible(terminal)
-            await pilot.press("enter")
+            await pilot.press("down", "enter", "f9")
+            assert "确认取消「old」的来源登记" in visible(terminal)
             assert path.read_text("utf8") == original
-            await pilot.press("f9", "down", "down", "enter")
-            assert path.read_text("utf8") == original
-            await pilot.press(*"new", "f9", "down", "down", "enter")
+            await pilot.press("down", "enter")
             assert "sources" not in path.read_text("utf8")
 
     asyncio.run(run())
@@ -239,9 +247,11 @@ def test_unregister_checks_unsaved_changes(client, tmp_path):
 
 def test_manage_source_with_mouse(client, tmp_path):
     path = tmp_path / "voxrelay.toml"
-    path.write_text('[[sources]]\nname = "Reader"\nmethod = "GET"\n', encoding="utf8")
 
     async def run(size):
+        path.write_text(
+            '[[sources]]\nname = "Reader"\nmethod = "GET"\n', encoding="utf8"
+        )
         terminal = VoxRelay(app)
         async with terminal.run_test(size=size) as pilot:
 
@@ -260,7 +270,7 @@ def test_manage_source_with_mouse(client, tmp_path):
             assert "跟随默认（当前为「默认」）" in form
             assert not terminal.screen.query("PageHelp")
             assert "Ctrl+S 保存  Esc 返回" in form
-            assert "F9 取消登记" in form
+            assert "取消登记" not in form
             assert (
                 form.index("来源名称")
                 < form.index("使用的规则集")
@@ -272,10 +282,8 @@ def test_manage_source_with_mouse(client, tmp_path):
             assert "Readerx" in path.read_text("utf8")
             await click("返回")
             assert "来源管理" in visible(terminal)
-            await click("Readerx")
-            await pilot.press("end", "x")
             await click("取消登记")
-            assert "尚有修改未保存" in visible(terminal)
+            assert "确认取消「Readerx」的来源登记" in visible(terminal)
             await pilot.press("escape")
             assert "Readerx" in path.read_text("utf8")
 

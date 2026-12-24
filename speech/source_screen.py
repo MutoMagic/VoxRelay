@@ -393,7 +393,6 @@ class SourceEditor(ManagementScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "leave", "返回"),
         ("ctrl+s", "save", "保存"),
-        ("f9", "unregister", "取消登记"),
     ]
     DEFAULT_CSS = """
     SourceEditor VerticalScroll Horizontal { height: 3; }
@@ -463,11 +462,6 @@ class SourceEditor(ManagementScreen):
         with Horizontal(classes="actions"):
             yield Shortcut("Ctrl+S", "保存", "save", id="save-source")
             yield Shortcut("Esc", "返回", "leave", id="leave-source")
-            self.unregister = Shortcut(
-                "F9", "取消登记", "unregister", id="unregister-source"
-            )
-            self.unregister.add_class("danger")
-            yield self.unregister
 
     def has_changes(self) -> bool:
         try:
@@ -482,10 +476,6 @@ class SourceEditor(ManagementScreen):
         )
 
     def on_mount(self) -> None:
-        self.refresh_actions()
-
-    def refresh_actions(self) -> None:
-        self.unregister.display = self.original is not None
         self.update_status()
 
     def on_input_changed(self) -> None:
@@ -511,7 +501,7 @@ class SourceEditor(ManagementScreen):
             tuple(headers.items()),
         ), int(self.priority.value)
 
-    def persist(self, *, remove: bool = False) -> bool:
+    def persist(self) -> bool:
         try:
             current = self.store.load()
             if current.sources != self.settings.sources or (
@@ -522,43 +512,30 @@ class SourceEditor(ManagementScreen):
             if self.original:
                 entries.remove(self.original)
             rename = None
-            if not remove:
-                item, position = self.draft()
-                if not 1 <= position <= len(entries) + 1:
-                    raise ValueError(f"顺序应在 1 到 {len(entries) + 1} 之间。")
-                if self.original and self.original.name != item.name:
-                    rename = (self.original.name, item.name)
-                entries.insert(position - 1, item)
+            item, position = self.draft()
+            if not 1 <= position <= len(entries) + 1:
+                raise ValueError(f"顺序应在 1 到 {len(entries) + 1} 之间。")
+            if self.original and self.original.name != item.name:
+                rename = (self.original.name, item.name)
+            entries.insert(position - 1, item)
             updated = replace(current, sources=tuple(entries))
             self.store.save(updated, source_rename=rename)
         except (ValueError, TypeError, OSError, tomlkit.exceptions.TOMLKitError) as exc:
             self.notify(str(exc), severity="error")
             return False
         self.settings = updated
-        if not remove:
-            self.original = self.initial = item
-            self.position = position
-            self.refresh_actions()
+        self.original = self.initial = item
+        self.position = position
+        self.update_status()
         return True
 
     def action_save(self) -> None:
         if self.persist():
             self.notify("已保存")
 
-    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        if action == "unregister":
-            return self.original is not None
-        return super().check_action(action, parameters)
-
-    def action_unregister(self) -> None:
-        if self.original:
-            self.action_leave(unregister=True)
-
-    def action_leave(self, *, unregister: bool = False) -> None:
+    def action_leave(self) -> None:
         def leave(choice: str | None) -> None:
             if choice == "discard" or (choice == "save" and self.persist()):
-                if unregister and not self.persist(remove=True):
-                    return
                 self.dismiss()
 
         if self.has_changes():
