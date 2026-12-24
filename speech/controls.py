@@ -132,6 +132,7 @@ MANAGEMENT_CSS = """
 .page-title > Static:first-child { width: 1fr; }
 ManagementScreen > * { margin: 0 2; }
 ManagementScreen > .page-title { margin: 1 2 0 2; }
+SourceScreen > .page-title { margin-top: 0; }
 ManagementScreen > .actions { height: 1; margin: 1 2; }
 ManagementScreen > .actions Shortcut { margin-right: 2; }
 ManagementScreen > .actions Shortcut.danger { dock: right; margin-right: 0; color: $error; }
@@ -152,8 +153,8 @@ ModalScreen > .dialog {
 .dialog > Input, .dialog > .rule-actions { margin-bottom: 1; }
 .dialog > .hint { margin-top: 1; }
 CopyDialog .rule-actions { margin-top: 1; }
-RuleList OptionList, RuleEditor OptionList, SourceEditor OptionList, SourceScreen OptionList, ModalScreen OptionList { scrollbar-size-vertical: 0; }
-RuleList OptionList:hover, RuleEditor OptionList:hover, SourceEditor OptionList:hover, SourceScreen OptionList:hover, ModalScreen OptionList:hover { scrollbar-size-vertical: 1; }
+RuleList OptionList, RuleEditor OptionList, SourceEditor OptionList, ModalScreen OptionList { scrollbar-size-vertical: 0; }
+RuleList OptionList:hover, RuleEditor OptionList:hover, SourceEditor OptionList:hover, ModalScreen OptionList:hover { scrollbar-size-vertical: 1; }
 OptionList > .option-list--option-hover { background: $primary 40%; }
 RuleEditor Input, SourceEditor Input, SourceScreen Input, RuleList Input,
 ModalScreen Input, SourceEditor SelectCurrent {

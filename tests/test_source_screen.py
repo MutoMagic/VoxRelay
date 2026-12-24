@@ -4,6 +4,8 @@ import re
 from flask.testing import FlaskClient
 from rich.cells import cell_len
 from terminal_helpers import visible
+from textual.events import MouseScrollDown
+from textual.widgets import DataTable, Input
 
 from app import app
 from speech.terminal import VoxRelay
@@ -255,10 +257,12 @@ def test_manage_source_with_mouse(client, tmp_path):
         terminal = VoxRelay(app)
         async with terminal.run_test(size=size) as pilot:
 
-            async def click(text):
+            async def click(text, times=1):
                 for y, row in enumerate(visible(terminal).splitlines()):
                     if text in row:
-                        await pilot.click(offset=(cell_len(row.split(text)[0]), y))
+                        await pilot.click(
+                            offset=(cell_len(row.split(text)[0]), y), times=times
+                        )
                         await pilot.pause()
                         return
                 raise AssertionError(visible(terminal))
@@ -266,6 +270,10 @@ def test_manage_source_with_mouse(client, tmp_path):
             await pilot.press("f3")
             assert "跟随默认" in visible(terminal)
             await click("Reader")
+            assert isinstance(terminal.focused, DataTable)
+            await click("Reader")
+            assert "来源管理" in visible(terminal)
+            await click("Reader", times=2)
             form = visible(terminal)
             assert "跟随默认（当前为「默认」）" in form
             assert not terminal.screen.query("PageHelp")
@@ -322,8 +330,10 @@ def test_source_columns_and_context_actions(client, tmp_path, edge_requests):
                     ("最近请求", "Studio"),
                 ):
                     header = next(i for i, line in enumerate(lines) if title in line)
-                    assert not lines[header - 1].strip()
-                    assert first_row in lines[header + 1]
+                    assert lines[header].split() == [title, "1"]
+                    assert first_row in lines[header + 2]
+                    if title == "已登记来源":
+                        assert lines[header + 1].split() == ["来源名称", "使用的规则集"]
                 assert (
                     "匹配条件" not in output
                     and "POST" not in output
@@ -331,9 +341,8 @@ def test_source_columns_and_context_actions(client, tmp_path, edge_requests):
                 )
                 assert len(columns(output, "使用的规则集", "跟随默认")) == 1
                 assert len(columns(output, "登记状态", "未登记")) == 1
-                assert lines[header].split() == [
-                    "最近请求",
-                    "1",
+                assert lines[header + 1].split() == [
+                    "来源名称",
                     "登记状态",
                     "请求内容",
                     "请求时间",
@@ -441,7 +450,7 @@ def test_empty_sources_and_unmatched_filter(client, edge_requests):
                 < line("暂无请求记录")
             )
             assert line("最近请求") >= size[1] // 2 - 1
-            assert "请求时间" not in visible(terminal)
+            assert "请求时间" in visible(terminal)
             open_source = terminal.screen.query_one("#open-source")
             assert open_source.disabled
             await pilot.click(open_source)
@@ -545,5 +554,62 @@ def test_request_status_after_removing_overlapping_sources(
                 if status == "已登记":
                     await pilot.press("f9", "down", "enter")
             assert "Enter 登记" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_source_tables_scroll_and_select_independently(client, tmp_path, edge_requests):
+    (tmp_path / "voxrelay.toml").write_text(
+        "".join(f'[[sources]]\nname="Source{i}"\n' for i in range(16)), encoding="utf8"
+    )
+    for i in range(16):
+        client.get(
+            "/v1/audio/speech?input=sample", headers={"User-Agent": f"Reader{i}/1"}
+        )
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(80, 24)) as pilot:
+            await pilot.press("f3")
+            upper, lower = terminal.screen.query(DataTable)
+            lower.post_message(
+                MouseScrollDown(lower, 4, 1, 0, 1, 0, False, False, False)
+            )
+            await pilot.pause()
+            assert lower.scroll_y > 0
+            await pilot.press("tab", "ctrl+end", "down")
+            assert terminal.focused is lower
+            assert lower.scroll_y == 0
+            assert "Reader15" in lower.render_line(1).text
+            await pilot.press("up", "ctrl+home")
+            for table in (upper, lower):
+                table.post_message(
+                    MouseScrollDown(table, 4, 1, 0, 1, 0, False, False, False)
+                )
+                await pilot.pause()
+                assert table.scroll_y > 0
+                assert "来源名称" in table.render_line(0).text
+                if table is upper:
+                    assert lower.scroll_y == 0
+            upper_offset = upper.scroll_y
+            name = lower.render_line(2).text.split()[1]
+            await pilot.click(lower, offset=(36, 2))
+            await pilot.pause()
+            assert terminal.focused is lower
+            assert upper.scroll_y == upper_offset
+            assert lower.get_row_at(lower.cursor_row)[0].plain.split()[1] == name
+            assert "Enter 登记" in visible(terminal)
+            assert "取消登记" not in visible(terminal)
+            await pilot.click(lower, offset=(36, 2))
+            assert "来源管理" in visible(terminal)
+            await pilot.click(upper, offset=(30, 2))
+            await pilot.pause()
+            assert terminal.focused is upper
+            assert "F9 取消登记" in visible(terminal)
+            assert "Enter 打开" in visible(terminal)
+            await pilot.double_click(lower, offset=(36, 2))
+            await pilot.pause()
+            assert "登记为来源" in visible(terminal)
+            assert terminal.screen.query_one(Input).value == name
 
     asyncio.run(run())

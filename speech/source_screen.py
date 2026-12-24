@@ -9,7 +9,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Input, OptionList, Select, Static
+from textual.widgets import DataTable, Input, OptionList, Select, Static
 
 from speech.config import ConfigStore, Settings
 from speech.controls import LIST_NAVIGATION, ManagementScreen, Shortcut, key_hints
@@ -79,42 +79,51 @@ def source_summaries(
     return summaries
 
 
-def source_columns(
-    width: int, name: Text, detail: str, request: tuple[Text, str] | None = None
-) -> Text:
-    # Leave a cell for the scrollbar so hovering never shifts a column.
-    if request is None:
-        available = max(2, width - 1 - 2)
-        first = available // 2
-        cells = [(name, first), (Text(detail), available - first)]
-    else:
-        status, content = request
-        available = max(4, width - 1 - 6)
-        # Both the status heading and HH:MM:SS occupy eight terminal cells.
-        fixed = min(8, available // 4)
-        first = min(max(20, width // 4), 30, available - 2 * fixed - 1)
-        cells = [
-            (name, first),
-            (status, fixed),
-            (Text(content), available - first - 2 * fixed),
-            (Text(detail), fixed),
-        ]
-    result = Text(no_wrap=True, overflow="crop")
-    for cell, size in cells:
-        cell.truncate(size, overflow="ellipsis", pad=True)
-        if result:
-            result.append("  ")
-        result.append(cell)
-    return result
+class SourceTable(DataTable[Text]):
+    """Keep single clicks distinct from Enter and genuine double clicks."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            cursor_type="row",
+            show_row_labels=False,
+            cursor_foreground_priority="renderable",
+        )
+        self.first_click: int | None = None
+
+    def on_click(self, event: events.Click) -> None:
+        # DataTable normally selects a cell on any click at the cursor.
+        event.prevent_default()
+        row = event.style.meta.get("row", -1)
+        previous = self.first_click
+        self.first_click = None
+        if event.button != 1 or not 0 <= row < self.row_count:
+            return
+        self.focus()
+        # The clicked row is already visible. Scrolling to the previous cursor
+        # here would move the row under the pointer before the second click.
+        self.move_cursor(row=row, scroll=False)
+        if event.chain == 1:
+            self.first_click = row
+        elif event.chain == 2 and previous == row:
+            self.action_select_cursor()
 
 
 class SourceSection(Vertical):
     DEFAULT_CSS = """
     SourceSection { height: 1fr; }
-    SourceSection .section-title { color: $text-muted; height: 1; margin-top: 1; }
+    SourceSection .section-title { color: #ffffff; text-style: bold; height: 1; }
     SourceSection .empty { height: 1fr; content-align: center middle; text-align: center; color: $text-muted; }
-    SourceSection OptionList { height: 1fr; border: none; background: $surface; padding: 0; }
-    SourceSection OptionList:focus { border: none; }
+    SourceSection SourceTable {
+        height: 1fr; border: none; padding: 0; background: $surface;
+        scrollbar-size-vertical: 1; overflow-x: hidden;
+    }
+    SourceSection SourceTable.empty-table { height: 1; }
+    SourceSection SourceTable > .datatable--header {
+        color: $text-muted; background: $surface-lighten-1; text-style: none;
+    }
+    SourceSection SourceTable.inactive > .datatable--cursor {
+        background: transparent; color: $foreground; text-style: none;
+    }
     """
 
     def __init__(self, registered: bool):
@@ -122,7 +131,7 @@ class SourceSection(Vertical):
         self.registered = registered
         self.title_label = Static(classes="section-title")
         self.empty = Static(classes="empty")
-        self.listing = OptionList(compact=True)
+        self.listing = SourceTable()
         self.rows: list[SourceRow] = []
 
     def compose(self) -> ComposeResult:
@@ -144,7 +153,8 @@ class SourceSection(Vertical):
                 if has_data
                 else "暂无请求记录\n客户端发起合成请求后，按 F5 刷新"
             )
-        self.listing.display = bool(self.rows)
+        self.listing.set_class(not self.rows, "empty-table")
+        self.listing.can_focus = bool(self.rows)
         self.empty.display = not self.rows
         self.empty.update(message)
         self.render_rows()
@@ -153,46 +163,46 @@ class SourceSection(Vertical):
         self.render_rows()
 
     def render_rows(self) -> None:
-        width = self.size.width or self.app.size.width - 4
-        title = Text.assemble(
-            ("已登记来源" if self.registered else "最近请求", "bold #ffffff"),
-            f" {len(self.rows)}",
-        )
-        if self.rows:
-            title = source_columns(
-                width,
-                title,
-                "使用的规则集" if self.registered else "请求时间",
-                None if self.registered else (Text("登记状态"), "请求内容"),
-            )
-        self.title_label.update(title)
-        labels = []
+        title = "已登记来源" if self.registered else "最近请求"
+        self.title_label.update(f"{title} {len(self.rows)}")
+        table = self.listing
+        index = table.cursor_row
+        table.first_click = None
+        table.clear(columns=True)
+        # Reserve one scrollbar cell and one space on either side of each cell.
+        width = (self.size.width or self.app.size.width - 4) - 1
+        name_width = min(26, max(18, width // 4))
+        table.add_column("来源名称", width=name_width)
+        if self.registered:
+            detail_width = max(1, width - name_width - 4)
+            table.add_column("使用的规则集", width=detail_width)
+        else:
+            detail_width = max(1, width - name_width - 2 * 8 - 4 * 2)
+            table.add_column("登记状态", width=8)
+            table.add_column("请求内容", width=detail_width)
+            table.add_column("请求时间", width=8)
         for row in self.rows:
-            name = Text(f"{row.number}  {row.source.name}")
+            name = Text(f"{row.number}  {row.source.name}", no_wrap=True)
+            name.truncate(name_width, overflow="ellipsis")
             if row.recent:
                 status = (
                     Text("未登记", "#a6a6a6") if row.new else Text("已登记", "#63d98b")
                 )
-                labels.append(
-                    source_columns(
-                        width,
-                        name,
-                        f"{row.recent.seen:%H:%M:%S}",
-                        (status, row.recent.content),
-                    )
+                content = Text(row.recent.content, no_wrap=True)
+                content.truncate(detail_width, overflow="ellipsis")
+                table.add_row(
+                    name, status, content, Text(f"{row.recent.seen:%H:%M:%S}")
                 )
             else:
-                labels.append(
-                    source_columns(width, name, row.source.ruleset or "跟随默认")
-                )
-        index = self.listing.highlighted
-        self.listing.set_options(labels)
-        self.listing.highlighted = index
+                binding = Text(row.source.ruleset or "跟随默认", no_wrap=True)
+                binding.truncate(detail_width, overflow="ellipsis")
+                table.add_row(name, binding)
+        if self.rows:
+            table.move_cursor(row=min(index, len(self.rows) - 1))
 
     @property
     def selected(self) -> SourceRow | None:
-        index = self.listing.highlighted
-        return self.rows[index] if index is not None else None
+        return self.rows[self.listing.cursor_row] if self.rows else None
 
 
 class UnregisterDialog(ModalScreen[bool]):
@@ -225,7 +235,7 @@ class SourceScreen(ManagementScreen):
     ]
     AUTO_FOCUS = "Input"
     DEFAULT_CSS = """
-    SourceScreen SourceSection { margin-top: 1; }
+    SourceScreen #recent-section { margin-top: 1; }
     SourceScreen #reorder-hint { width: auto; color: $text-muted; }
     SourceScreen #unregister-selected { dock: right; margin-right: 0; }
     """
@@ -237,6 +247,7 @@ class SourceScreen(ManagementScreen):
         self.search = Input(placeholder="按名称、规则集、请求内容或请求特征筛选")
         self.registered = SourceSection(True)
         self.recent = SourceSection(False)
+        self.recent.id = "recent-section"
         self.active = self.registered
         self.sources: tuple[Source, ...] = ()
         self.open_source = Shortcut("Enter", "打开", "open", id="open-source")
@@ -260,7 +271,9 @@ class SourceScreen(ManagementScreen):
             yield self.unregister
 
     def action_open(self) -> None:
-        self.active.listing.action_select()
+        row = self.active.selected
+        if row:
+            self.app.push_screen(SourceEditor(self.store, row.source, new=row.new))
 
     def on_descendant_focus(self, event: events.DescendantFocus) -> None:
         for section in (self.registered, self.recent):
@@ -269,7 +282,7 @@ class SourceScreen(ManagementScreen):
                 and section is not self.active
                 and section.rows
             ):
-                self.select_section(section, 0)
+                self.select_section(section)
 
     async def action_move(self, direction: str) -> None:
         listing = self.active.listing
@@ -277,20 +290,20 @@ class SourceScreen(ManagementScreen):
             direction == "cursor_down"
             and self.active is self.registered
             and self.recent.rows
-            and listing.highlighted == listing.option_count - 1
+            and listing.cursor_row == listing.row_count - 1
         ):
             self.select_section(self.recent, 0)
         elif (
             direction == "cursor_up"
             and self.active is self.recent
             and self.registered.rows
-            and listing.highlighted == 0
+            and listing.cursor_row == 0
         ):
             self.select_section(self.registered, len(self.registered.rows) - 1)
         elif self.active.rows:
             await listing.run_action(direction)
 
-    def select_section(self, section: SourceSection, index: int) -> None:
+    def select_section(self, section: SourceSection, index: int | None = None) -> None:
         if (
             section is not self.active
             and self.active.listing.has_focus
@@ -299,15 +312,13 @@ class SourceScreen(ManagementScreen):
             section.listing.focus()
         self.active = section
         for group in (self.registered, self.recent):
-            group.listing.highlighted = (
-                index if group is section and group.rows else None
-            )
+            group.listing.set_class(group is not section, "inactive")
+        if section.rows and index is not None:
+            section.listing.move_cursor(row=index)
         self.update_actions()
 
-    def on_option_list_option_highlighted(
-        self, event: OptionList.OptionHighlighted
-    ) -> None:
-        if event.option_list is self.active.listing:
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table is self.active.listing:
             self.update_actions()
 
     def update_actions(self) -> None:
@@ -333,11 +344,11 @@ class SourceScreen(ManagementScreen):
         self.refresh_list()
 
     def action_reorder(self, offset: int) -> None:
-        index = self.registered.listing.highlighted
+        index = self.registered.listing.cursor_row
         rows = self.registered.rows
         if (
             self.active is not self.registered
-            or index is None
+            or not rows
             or not 0 <= index + offset < len(rows)
         ):
             return
@@ -389,15 +400,9 @@ class SourceScreen(ManagementScreen):
     def on_input_submitted(self) -> None:
         self.action_open()
 
-    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        group = (
-            self.registered
-            if event.option_list is self.registered.listing
-            else self.recent
-        )
-        self.select_section(group, event.option_index)
-        row = group.rows[event.option_index]
-        self.app.push_screen(SourceEditor(self.store, row.source, new=row.new))
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table is self.active.listing:
+            self.action_open()
 
 
 class SourceEditor(ManagementScreen):
