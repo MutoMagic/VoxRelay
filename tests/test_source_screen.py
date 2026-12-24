@@ -22,7 +22,7 @@ def test_recent_requests_are_bounded_and_filterable(client: FlaskClient, edge_re
         async with terminal.run_test(size=(100, 36)) as pilot:
             await pilot.press("f3")
             listing = visible(terminal)
-            assert "最近请求" in listing
+            assert "最近请求 20" in listing
             assert re.search(r"Studio20.*test.*\d\d:\d\d:\d\d", listing)
             assert "Studio00" not in listing
             await pilot.press("pagedown", "pagedown")
@@ -41,6 +41,7 @@ def test_recent_requests_are_bounded_and_filterable(client: FlaskClient, edge_re
             assert "Studio19" in visible(terminal)
             await pilot.press("escape")
             await pilot.press(*"studio17")
+            assert "最近请求 1 " in visible(terminal)
             assert "Studio17" in visible(terminal)
             assert "Studio18" not in visible(terminal)
             await pilot.press("escape", *"/sources studio17", "enter")
@@ -325,15 +326,16 @@ def test_source_columns_and_context_actions(client, tmp_path, edge_requests):
                 await pilot.pause()
                 output = visible(terminal)
                 lines = output.splitlines()
-                for title, first_row in (
-                    ("已登记来源", "朗读"),
-                    ("最近请求", "Studio"),
+                assert not lines[0].strip() and lines[1].strip() == "来源管理"
+                assert "来源名称" not in output
+                for title, labels, first_row in (
+                    ("已登记来源", ["使用的规则集"], "朗读"),
+                    ("最近请求", ["登记状态", "请求内容", "请求时间"], "Studio"),
                 ):
                     header = next(i for i, line in enumerate(lines) if title in line)
-                    assert lines[header].split() == [title, "1"]
-                    assert first_row in lines[header + 2]
-                    if title == "已登记来源":
-                        assert lines[header + 1].split() == ["来源名称", "使用的规则集"]
+                    assert not lines[header - 1].strip()
+                    assert lines[header].split() == [title, "1", *labels]
+                    assert first_row in lines[header + 1]
                 assert (
                     "匹配条件" not in output
                     and "POST" not in output
@@ -341,12 +343,6 @@ def test_source_columns_and_context_actions(client, tmp_path, edge_requests):
                 )
                 assert len(columns(output, "使用的规则集", "跟随默认")) == 1
                 assert len(columns(output, "登记状态", "未登记")) == 1
-                assert lines[header + 1].split() == [
-                    "来源名称",
-                    "登记状态",
-                    "请求内容",
-                    "请求时间",
-                ]
                 assert len(columns(output, "请求内容", "test 第二行")) == 1
                 assert "…" in output and "needle" not in output
                 assert "GET" not in output and "Studio/1" not in output
@@ -356,6 +352,7 @@ def test_source_columns_and_context_actions(client, tmp_path, edge_requests):
                 assert "F9 取消登记" in output
             await pilot.press(*"needle")
             assert "Studio" in visible(terminal) and "朗读" not in visible(terminal)
+            assert "已登记来源 0" in visible(terminal)
             await pilot.press("home", "ctrl+k", *"aaa")
             assert "朗读" in visible(terminal) and "Studio" not in visible(terminal)
             await pilot.press("home", "ctrl+k", "down")
@@ -444,9 +441,9 @@ def test_empty_sources_and_unmatched_filter(client, edge_requests):
                 return next(i for i, row in enumerate(rows) if label in row)
 
             assert (
-                line("已登记来源")
+                line("已登记来源 0")
                 < line("暂无已登记来源")
-                < line("最近请求")
+                < line("最近请求 0")
                 < line("暂无请求记录")
             )
             assert line("最近请求") >= size[1] // 2 - 1
@@ -463,9 +460,10 @@ def test_empty_sources_and_unmatched_filter(client, edge_requests):
             )
             await pilot.press("f5")
             await pilot.pause()
-            assert "Sample" in visible(terminal) and "请求时间" in visible(terminal)
+            assert "Sample" in visible(terminal) and "最近请求 1" in visible(terminal)
             assert not open_source.disabled
             await pilot.press("x")
+            assert "最近请求 0" in visible(terminal)
             assert "没有匹配的请求" in visible(terminal)
             assert "暂无已登记来源" in visible(terminal)
             assert open_source.disabled
@@ -572,6 +570,18 @@ def test_source_tables_scroll_and_select_independently(client, tmp_path, edge_re
         async with terminal.run_test(size=(80, 24)) as pilot:
             await pilot.press("f3")
             upper, lower = terminal.screen.query(DataTable)
+            for width, height, count in ((120, 30, 9), (80, 24, 6)):
+                await pilot.resize_terminal(width, height)
+                await pilot.pause()
+                lines = visible(terminal).splitlines()
+                assert sum("Source" in line for line in lines) == count
+                assert sum("Reader" in line for line in lines) == count
+                assert not lines[lower.region.y - 1].strip()
+                assert (
+                    upper.region.x
+                    == lower.region.x
+                    == terminal.screen.query_one(Input).region.x
+                )
             lower.post_message(
                 MouseScrollDown(lower, 4, 1, 0, 1, 0, False, False, False)
             )
@@ -588,7 +598,8 @@ def test_source_tables_scroll_and_select_independently(client, tmp_path, edge_re
                 )
                 await pilot.pause()
                 assert table.scroll_y > 0
-                assert "来源名称" in table.render_line(0).text
+                heading = "已登记来源 16" if table is upper else "最近请求 16"
+                assert heading in table.render_line(0).text
                 if table is upper:
                     assert lower.scroll_y == 0
             upper_offset = upper.scroll_y

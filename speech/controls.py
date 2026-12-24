@@ -132,7 +132,7 @@ MANAGEMENT_CSS = """
 .page-title > Static:first-child { width: 1fr; }
 ManagementScreen > * { margin: 0 2; }
 ManagementScreen > .page-title { margin: 1 2 0 2; }
-SourceScreen > .page-title { margin-top: 0; }
+SourceScreen > SourceSection { margin: 1 2 0 2; }
 ManagementScreen > .actions { height: 1; margin: 1 2; }
 ManagementScreen > .actions Shortcut { margin-right: 2; }
 ManagementScreen > .actions Shortcut.danger { dock: right; margin-right: 0; color: $error; }

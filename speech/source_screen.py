@@ -111,7 +111,6 @@ class SourceTable(DataTable[Text]):
 class SourceSection(Vertical):
     DEFAULT_CSS = """
     SourceSection { height: 1fr; }
-    SourceSection .section-title { color: #ffffff; text-style: bold; height: 1; }
     SourceSection .empty { height: 1fr; content-align: center middle; text-align: center; color: $text-muted; }
     SourceSection SourceTable {
         height: 1fr; border: none; padding: 0; background: $surface;
@@ -129,13 +128,11 @@ class SourceSection(Vertical):
     def __init__(self, registered: bool):
         super().__init__()
         self.registered = registered
-        self.title_label = Static(classes="section-title")
         self.empty = Static(classes="empty")
         self.listing = SourceTable()
         self.rows: list[SourceRow] = []
 
     def compose(self) -> ComposeResult:
-        yield self.title_label
         yield self.listing
         yield self.empty
 
@@ -163,8 +160,6 @@ class SourceSection(Vertical):
         self.render_rows()
 
     def render_rows(self) -> None:
-        title = "已登记来源" if self.registered else "最近请求"
-        self.title_label.update(f"{title} {len(self.rows)}")
         table = self.listing
         index = table.cursor_row
         table.first_click = None
@@ -172,7 +167,9 @@ class SourceSection(Vertical):
         # Reserve one scrollbar cell and one space on either side of each cell.
         width = (self.size.width or self.app.size.width - 4) - 1
         name_width = min(26, max(18, width // 4))
-        table.add_column("来源名称", width=name_width)
+        title = "已登记来源" if self.registered else "最近请求"
+        heading = Text.assemble((title, "bold #ffffff"), f" {len(self.rows)}")
+        table.add_column(heading, width=name_width)
         if self.registered:
             detail_width = max(1, width - name_width - 4)
             table.add_column("使用的规则集", width=detail_width)
@@ -235,7 +232,6 @@ class SourceScreen(ManagementScreen):
     ]
     AUTO_FOCUS = "Input"
     DEFAULT_CSS = """
-    SourceScreen #recent-section { margin-top: 1; }
     SourceScreen #reorder-hint { width: auto; color: $text-muted; }
     SourceScreen #unregister-selected { dock: right; margin-right: 0; }
     """
@@ -247,7 +243,6 @@ class SourceScreen(ManagementScreen):
         self.search = Input(placeholder="按名称、规则集、请求内容或请求特征筛选")
         self.registered = SourceSection(True)
         self.recent = SourceSection(False)
-        self.recent.id = "recent-section"
         self.active = self.registered
         self.sources: tuple[Source, ...] = ()
         self.open_source = Shortcut("Enter", "打开", "open", id="open-source")
