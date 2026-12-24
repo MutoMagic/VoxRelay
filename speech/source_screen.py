@@ -80,19 +80,25 @@ def source_summaries(
 
 
 def source_columns(
-    width: int, name: Text, detail: str, content: str | None = None
+    width: int, name: Text, detail: str, request: tuple[Text, str] | None = None
 ) -> Text:
     # Leave a cell for the scrollbar so hovering never shifts a column.
-    if content is None:
+    if request is None:
         available = max(2, width - 1 - 2)
         first = available // 2
         cells = [(name, first), (Text(detail), available - first)]
     else:
-        available = max(3, width - 1 - 4)
-        first = min(max(20, width // 4), 30, available // 2)
-        last = min(max(12, width // 5), 24, available // 3)
-        middle = available - first - last
-        cells = [(name, first), (Text(content), middle), (Text(detail), last)]
+        status, content = request
+        available = max(4, width - 1 - 6)
+        # Both the status heading and HH:MM:SS occupy eight terminal cells.
+        fixed = min(8, available // 4)
+        first = min(max(20, width // 4), 30, available - 2 * fixed - 1)
+        cells = [
+            (name, first),
+            (status, fixed),
+            (Text(content), available - first - 2 * fixed),
+            (Text(detail), fixed),
+        ]
     result = Text(no_wrap=True, overflow="crop")
     for cell, size in cells:
         cell.truncate(size, overflow="ellipsis", pad=True)
@@ -157,16 +163,22 @@ class SourceSection(Vertical):
                 width,
                 title,
                 "使用的规则集" if self.registered else "请求时间",
-                None if self.registered else "请求内容",
+                None if self.registered else (Text("登记状态"), "请求内容"),
             )
         self.title_label.update(title)
         labels = []
         for row in self.rows:
             name = Text(f"{row.number}  {row.source.name}")
             if row.recent:
+                status = (
+                    Text("未登记", "#a6a6a6") if row.new else Text("已登记", "#63d98b")
+                )
                 labels.append(
                     source_columns(
-                        width, name, f"{row.recent.seen:%H:%M:%S}", row.recent.content
+                        width,
+                        name,
+                        f"{row.recent.seen:%H:%M:%S}",
+                        (status, row.recent.content),
                     )
                 )
             else:

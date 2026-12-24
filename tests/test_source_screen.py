@@ -330,6 +330,14 @@ def test_source_columns_and_context_actions(client, tmp_path, edge_requests):
                     and "aaa" not in output
                 )
                 assert len(columns(output, "使用的规则集", "跟随默认")) == 1
+                assert len(columns(output, "登记状态", "未登记")) == 1
+                assert lines[header].split() == [
+                    "最近请求",
+                    "1",
+                    "登记状态",
+                    "请求内容",
+                    "请求时间",
+                ]
                 assert len(columns(output, "请求内容", "test 第二行")) == 1
                 assert "…" in output and "needle" not in output
                 assert "GET" not in output and "Studio/1" not in output
@@ -476,6 +484,8 @@ def test_recent_requests_follow_current_matches(client, tmp_path, edge_requests)
             await pilot.press("f3", "down")
             output = visible(terminal)
             assert output.count("弹幕：  原文") == 3
+            assert output.count("未登记") == 2
+            assert re.search(r"Reader +已登记 +弹幕", output)
             assert "Enter 登记" in output
             await pilot.press("down", "down")
             assert "Enter 打开" in visible(terminal)
@@ -489,13 +499,51 @@ def test_recent_requests_follow_current_matches(client, tmp_path, edge_requests)
             assert "Enter 打开" in visible(terminal)
             await pilot.press("up", "up", "up", "f9", "down", "enter")
             assert "ReaderX" not in visible(terminal)
+            assert visible(terminal).count("未登记") == 3
             assert "Enter 登记" in visible(terminal)
             await pilot.press("enter")
             assert "登记为来源" in visible(terminal)
             await pilot.press("ctrl+s", "escape")
             assert "Enter 打开" in visible(terminal)
             assert visible(terminal).count("弹幕：  原文") == 3
+            assert "未登记" not in visible(terminal)
             await pilot.press("enter")
             assert "来源设置" in visible(terminal)
+
+    asyncio.run(run())
+
+
+def test_request_status_after_removing_overlapping_sources(
+    client, tmp_path, edge_requests, monkeypatch
+):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    (tmp_path / "voxrelay.toml").write_text(
+        '[[sources]]\nname="直播间"\nmethod="GET"\nproduct="Reader"\n'
+        '[[sources]]\nname="通用"\nmethod="GET"\n',
+        encoding="utf8",
+    )
+    client.get("/v1/audio/speech?input=sample", headers={"User-Agent": "Reader/1"})
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(120, 30)) as pilot:
+            await pilot.press("f3")
+            for name, status, color in [
+                ("直播间", "已登记", "#63d98b"),
+                ("通用", "已登记", "#63d98b"),
+                ("Reader", "未登记", "#a6a6a6"),
+            ]:
+                line = next(
+                    strip
+                    for strip in terminal.screen._compositor.render_strips()
+                    if "sample" in strip.text
+                )
+                assert line.text.split()[1:4] == [name, status, "sample"]
+                segment = next(part for part in line if status in part.text)
+                assert segment.style and segment.style.color
+                assert segment.style.color.name == color
+                if status == "已登记":
+                    await pilot.press("f9", "down", "enter")
+            assert "Enter 登记" in visible(terminal)
 
     asyncio.run(run())
