@@ -133,6 +133,32 @@ def test_reload_recovers_after_invalid_edit(
     ]
 
 
+@pytest.mark.parametrize("gap", ["", "\n", "\n\n"])
+def test_source_edits_preserve_table_spacing(config_path: Path, gap: str) -> None:
+    original = (
+        '[[sources]]\nname = "first" # keep\n' + gap + '[[sources]]\nname = "second"\n'
+    )
+    config_path.write_text(original, encoding="utf8")
+    for name in ("A", "B", "C"):
+        store = ConfigStore(config_path)
+        settings = store.load()
+        first, second = settings.sources
+        updated = replace(settings, sources=(replace(first, name=name), second))
+        store.save(updated, source_rename=(first.name, name))
+        assert config_path.read_text("utf8") == original.replace("first", name)
+
+
+def test_reorder_sources_without_final_newline(config_path: Path) -> None:
+    config_path.write_text('[[sources]]\nname="A"\n[[sources]]\nname="B"', "utf8")
+    store = ConfigStore(config_path)
+    for _ in range(4):
+        settings = store.load()
+        updated = replace(settings, sources=settings.sources[::-1])
+        store.save(updated)
+        assert ConfigStore(config_path).load() == updated
+        assert "\n\n" not in config_path.read_text("utf8")
+
+
 def test_save_rules_and_clear_builtin_rate(config_path: Path) -> None:
     from speech.rules import CollapseWhitespace, Replace, RuleSet
 

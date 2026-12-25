@@ -8,6 +8,7 @@ from threading import Lock
 from typing import Any
 
 import tomlkit
+from tomlkit.items import AoT, Table
 
 from speech.rules import (
     DANMAKU,
@@ -263,7 +264,7 @@ def _write_sources(
         if new in existing or old not in existing:
             raise ValueError("来源名称已存在或原来源已删除。")
         existing[new] = existing.pop(old)
-    tables = tomlkit.aot()
+    tables: list[Table] = []
     for source in sources:
         table = existing.get(source.name, tomlkit.table())
         for key in ("name", "ruleset", "method", "origin", "product", "headers"):
@@ -276,8 +277,11 @@ def _write_sources(
                 table.pop(key, None)
             elif value != table.get(key):
                 table[key] = value
+        if tables and not tables[-1].as_string().endswith("\n"):
+            tables[-1].add(tomlkit.nl())
         tables.append(table)
-    doc["sources"] = tables
+    # Parsed tables already contain their spacing. A fresh AoT adds blank lines.
+    doc["sources"] = AoT(tables, parsed=True)
 
 
 def _write_rules(tables: Any, original: Settings, settings: Settings) -> None:
