@@ -134,7 +134,7 @@ def test_register_rename_restart_and_unregister(
     ]
 
 
-def test_edit_conditions_and_priority_guard_real_changes(
+def test_edit_conditions_preserves_priority_and_guards_real_changes(
     client, tmp_path, edge_requests, caplog, monkeypatch
 ):
     path = tmp_path / "voxrelay.toml"
@@ -155,9 +155,7 @@ ruleset = "弹幕"
         terminal = VoxRelay(app)
         async with terminal.run_test(size=(80, 20)) as pilot:
             await pilot.press("f3", *"second", "enter", "tab", "tab")
-            await pilot.press(
-                "home", "ctrl+k", "1", "tab", "home", "ctrl+k", *"GET", "escape"
-            )
+            await pilot.press("home", "ctrl+k", *"GET", "escape")
             assert "放弃修改" in visible(terminal)
             await pilot.press("enter", "escape", "down", "down", "enter")
             assert "来源管理" in visible(terminal)
@@ -170,12 +168,21 @@ ruleset = "弹幕"
 
     from speech.config import ConfigStore
 
-    monkeypatch.setitem(app.config, "CONFIG_STORE", ConfigStore(path))
+    store = ConfigStore(path)
+    assert [(s.name, s.method) for s in store.load().sources] == [
+        ("first", "GET"),
+        ("second", "GET"),
+    ]
+    monkeypatch.setitem(app.config, "CONFIG_STORE", store)
     client.get("/v1/audio/speech?input=test")
-    assert "second [弹幕]" in caplog.text
+    assert "first [默认]" in caplog.text
 
 
-def test_query_names_and_add_custom_header(client, edge_requests, caplog):
+def test_query_names_and_add_custom_header(client, edge_requests, caplog, tmp_path):
+    from speech.config import ConfigStore
+
+    path = tmp_path / "voxrelay.toml"
+    path.write_text('[[sources]]\nname = "Existing"\n', encoding="utf8")
     for headers in [
         {"User-Agent": ""},
         {"Origin": "moz-extension://12345678-abcdef", "User-Agent": "Mozilla/5.0"},
@@ -193,12 +200,20 @@ def test_query_names_and_add_custom_header(client, edge_requests, caplog):
             assert "浏览器扩展 12345678" in output
             assert "Reader " in output and "Reader/2.3" not in output
             assert "INFO" not in output
-            await pilot.press("f3", *"reader", "enter")
+            await pilot.press("f3", "f6", *"reader", "enter")
             await pilot.press(
-                *(["tab"] * 6), *'{ X-Device = "A" }', "ctrl+s", "escape", "escape"
+                *(["tab"] * 5),
+                *'{ X-Device = "A" }',
+                "ctrl+s",
+                "ctrl+s",
+                "escape",
+                "escape",
             )
 
     asyncio.run(run())
+    sources = ConfigStore(path).load().sources
+    assert [s.name for s in sources] == ["Existing", "Reader"]
+    assert dict(sources[-1].headers) == {"X-Device": "A"}
     for device, expected in [("B", "Reader"), ("A", "Reader")]:
         caplog.clear()
         client.get(
@@ -216,8 +231,14 @@ def test_rename_preserves_source_table(client, tmp_path):
     async def run():
         terminal = VoxRelay(app)
         async with terminal.run_test() as pilot:
-            await pilot.press("f3", "enter", "home", "ctrl+k", *"new", "ctrl+s")
+            await pilot.press(
+                "f3", "enter", "home", "ctrl+k", *"new", "ctrl+s", "ctrl+s"
+            )
             assert path.read_text("utf8") == original.replace("old", "new")
+            path.write_text(original, encoding="utf8")
+            await pilot.press("end", "x", "ctrl+s")
+            assert path.read_text("utf8") == original
+            assert "未保存" in visible(terminal)
 
     asyncio.run(run())
 
@@ -252,11 +273,14 @@ def test_f9_only_unregisters_from_source_list(client, tmp_path):
 
 
 def test_manage_source_with_mouse(client, tmp_path):
+    from speech.config import ConfigStore
+
     path = tmp_path / "voxrelay.toml"
 
     async def run(size):
         path.write_text(
-            '[[sources]]\nname = "Reader"\nmethod = "GET"\n', encoding="utf8"
+            '[[sources]]\nname = "Reader"\nmethod = "GET"\n[[sources]]\nname = "Other"\n',
+            encoding="utf8",
         )
         terminal = VoxRelay(app)
         async with terminal.run_test(size=size) as pilot:
@@ -283,6 +307,8 @@ def test_manage_source_with_mouse(client, tmp_path):
             assert not terminal.screen.query("PageHelp")
             assert "Ctrl+S 保存  Esc 返回" in form
             assert "取消登记" not in form
+            assert "顺序" not in form
+            assert "请求方式 GET / POST" in form
             assert (
                 form.index("来源名称")
                 < form.index("使用的规则集")
@@ -291,7 +317,11 @@ def test_manage_source_with_mouse(client, tmp_path):
             await pilot.press("end", "x")
             assert "未保存" in visible(terminal)
             await click(" 保存 ")
-            assert "Readerx" in path.read_text("utf8")
+            await pilot.press("ctrl+s")
+            assert [s.name for s in ConfigStore(path).load().sources] == [
+                "Readerx",
+                "Other",
+            ]
             await click("返回")
             assert "来源管理" in visible(terminal)
             await click("取消登记")

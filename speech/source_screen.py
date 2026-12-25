@@ -476,10 +476,8 @@ class SourceEditor(ManagementScreen):
         ("ctrl+s", "save", "保存"),
     ]
     DEFAULT_CSS = """
-    SourceEditor VerticalScroll Horizontal { height: 3; }
     SourceEditor Input, SourceEditor Select { width: 1fr; }
     SourceEditor .group-label { margin-top: 1; text-style: bold; }
-    SourceEditor Horizontal Input:first-child { margin-right: 2; }
     """
 
     def __init__(
@@ -490,11 +488,6 @@ class SourceEditor(ManagementScreen):
         self.original = None if new else source
         self.initial = source
         self.settings = store.load()
-        self.position = (
-            len(self.settings.sources) + 1
-            if new or source not in self.settings.sources
-            else self.settings.sources.index(source) + 1
-        )
 
     def compose(self) -> ComposeResult:
         self.status = Static(classes="page-title")
@@ -520,13 +513,9 @@ class SourceEditor(ManagementScreen):
                 "匹配条件 · 留空即忽略，全部留空时仅按 X-VoxRelay-Source 名称匹配",
                 classes="group-label",
             )
-            with Horizontal():
-                self.priority = Input(str(self.position), type="integer")
-                self.priority.border_title = "同等条件时的顺序（从 1 开始）"
-                yield self.priority
-                self.method = Input(self.initial.method or "")
-                self.method.border_title = "请求方式 GET / POST"
-                yield self.method
+            self.method = Input(self.initial.method or "")
+            self.method.border_title = "请求方式 GET / POST"
+            yield self.method
             self.origin = Input(self.initial.origin or "")
             self.origin.border_title = "Origin"
             yield self.origin
@@ -546,7 +535,7 @@ class SourceEditor(ManagementScreen):
 
     def has_changes(self) -> bool:
         try:
-            return self.draft() != (self.initial, self.position)
+            return self.draft() != self.initial
         except (ValueError, tomlkit.exceptions.TOMLKitError):
             return True
 
@@ -565,7 +554,7 @@ class SourceEditor(ManagementScreen):
     def on_select_changed(self) -> None:
         self.update_status()
 
-    def draft(self) -> tuple[Source, int]:
+    def draft(self) -> Source:
         headers = tomlkit.parse(
             "headers = " + (self.headers_input.value.strip() or "{}")
         ).unwrap()["headers"]
@@ -580,7 +569,7 @@ class SourceEditor(ManagementScreen):
             self.origin.value.strip() or None,
             self.product.value.strip() or None,
             tuple(headers.items()),
-        ), int(self.priority.value)
+        )
 
     def persist(self) -> bool:
         try:
@@ -590,15 +579,14 @@ class SourceEditor(ManagementScreen):
             ):
                 raise ValueError("来源配置已更改，请重新打开来源设置。")
             entries = list(current.sources)
-            if self.original:
-                entries.remove(self.original)
+            item = self.draft()
             rename = None
-            item, position = self.draft()
-            if not 1 <= position <= len(entries) + 1:
-                raise ValueError(f"顺序应在 1 到 {len(entries) + 1} 之间。")
-            if self.original and self.original.name != item.name:
-                rename = (self.original.name, item.name)
-            entries.insert(position - 1, item)
+            if self.original:
+                entries[entries.index(self.original)] = item
+                if self.original.name != item.name:
+                    rename = (self.original.name, item.name)
+            else:
+                entries.append(item)
             updated = replace(current, sources=tuple(entries))
             self.store.save(updated, source_rename=rename)
         except (ValueError, TypeError, OSError, tomlkit.exceptions.TOMLKitError) as exc:
@@ -606,7 +594,6 @@ class SourceEditor(ManagementScreen):
             return False
         self.settings = updated
         self.original = self.initial = item
-        self.position = position
         self.update_status()
         return True
 
