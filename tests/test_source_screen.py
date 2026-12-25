@@ -256,7 +256,7 @@ def test_f9_only_unregisters_from_source_list(client, config_path):
             await pilot.press("escape")
             assert "放弃修改" in visible(terminal)
             await pilot.press("down", "enter", "tab", "f9")
-            assert "确认取消「old」的来源登记" in visible(terminal)
+            assert "要取消「old」的登记吗？" in visible(terminal)
             assert config_path.read_text("utf8") == original
             await pilot.press("down", "enter")
             await pilot.pause()
@@ -318,9 +318,24 @@ def test_manage_source_with_mouse(client, config_path):
             await click("返回")
             assert "来源管理" in visible(terminal)
             await click("取消登记")
-            assert "确认取消「Readerx」的来源登记" in visible(terminal)
+            dialog = visible(terminal)
+            assert "要取消「Readerx」的登记吗？" in dialog
+            assert "保留" in dialog.split() and "确认" in dialog.split()
+            assert "↑↓ 选择" not in dialog and "Enter 确认" not in dialog
+            await click("要取消")
+            assert terminal.screen.is_modal
+            await pilot.press("down")
+            await pilot.click(offset=(1, 1))
+            await pilot.pause()
+            assert not terminal.screen.is_modal
+            assert "来源管理" in visible(terminal)
+            assert "Readerx" in config_path.read_text("utf8")
+            await click("取消登记")
             await pilot.press("escape")
             assert "Readerx" in config_path.read_text("utf8")
+            await click("取消登记")
+            await click("确认")
+            assert "Readerx" not in config_path.read_text("utf8")
 
     asyncio.run(run((80, 24)))
     asyncio.run(run((120, 30)))
@@ -461,12 +476,12 @@ def test_reorder_and_unregister_selected_source(client, config_path):
             await pilot.press("ctrl+up", "ctrl+up")
             assert names() == ["Demo1", "Other", "Demo2"]
             await pilot.press("down", "f9")
-            assert "确认取消「Demo2」的来源登记" in visible(terminal)
+            assert "要取消「Demo2」的登记吗？" in visible(terminal)
             await pilot.press("enter")
             assert names() == ["Demo1", "Other", "Demo2"]
             await pilot.click("#unregister-selected", offset=(4, 0))
             await pilot.pause()
-            assert "确认取消「Demo2」的来源登记" in visible(terminal)
+            assert "要取消「Demo2」的登记吗？" in visible(terminal)
             await pilot.press("down", "enter")
             assert names() == ["Demo1", "Other"]
             assert "Demo2" not in visible(terminal)

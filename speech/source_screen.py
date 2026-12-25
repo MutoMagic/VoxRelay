@@ -12,7 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Input, OptionList, Select, Static, Tab, Tabs
 
 from speech.config import ConfigStore, Settings
-from speech.controls import LIST_NAVIGATION, ManagementScreen, Shortcut, key_hints
+from speech.controls import LIST_NAVIGATION, ManagementScreen, Shortcut
 from speech.editor import LeaveDialog
 from speech.sources import RecentRequest, Source, match_source
 
@@ -284,9 +284,12 @@ class UnregisterDialog(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Static(f"确认取消「{self.name_label}」的来源登记？", markup=False)
-            yield OptionList("保留登记", Text("确认取消登记", style="bold #ff6257"))
-            yield Static(key_hints("↑↓ 选择", "Enter 确认", "Esc 返回"), classes="hint")
+            yield Static(f"要取消「{self.name_label}」的登记吗？", markup=False)
+            yield OptionList("保留", Text("确认", style="bold #ff6257"))
+
+    def on_click(self, event: events.Click) -> None:
+        if event.screen_offset not in self.query_one(".dialog").region:
+            self.dismiss(False)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(event.option_index == 1)
