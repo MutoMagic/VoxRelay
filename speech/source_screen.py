@@ -1,0 +1,615 @@
+from dataclasses import dataclass, replace
+from typing import ClassVar
+
+import tomlkit
+from flask import Flask
+from rich.text import Text
+from textual import events
+from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Input, Select, Static, Tab, Tabs
+
+from speech.config import ConfigStore, Settings
+from speech.controls import LIST_NAVIGATION, ManagementScreen, Shortcut
+from speech.editor import LeaveDialog
+from speech.sources import RecentRequest, Source, match_source
+
+
+@dataclass(frozen=True)
+class SourceRow:
+    number: int
+    source: Source
+    recent: RecentRequest | None = None
+    new: bool = False
+
+    def same_item(self, other: "SourceRow") -> bool:
+        # Requests may look identical or acquire a new source after an edit.
+        if self.recent is not None:
+            return self.recent is other.recent
+        return self.source.name == other.source.name
+
+
+def registered_rows(settings: Settings, keyword: str) -> list[SourceRow]:
+    rows: list[SourceRow] = []
+    query = keyword.strip().casefold()
+
+    for index, source in enumerate(settings.sources, 1):
+        binding = source.ruleset or f"跟随默认（当前为「{settings.default}」）"
+        features = [
+            value for value in (source.method, source.product, source.origin) if value
+        ]
+        features.extend(key for key, _ in source.headers)
+        if not features:
+            features.append("仅按来源名称")
+        if query in "  ".join([source.name, *features, binding]).casefold():
+            rows.append(SourceRow(index, source))
+    return rows
+
+
+def recent_rows(
+    settings: Settings, recent: tuple[RecentRequest, ...], keyword: str
+) -> list[SourceRow]:
+    rows: list[SourceRow] = []
+    query = keyword.strip().casefold()
+    for index, entry in enumerate(recent, 1):
+        match = match_source(settings.sources, entry)
+        source = match or entry.candidate
+        fields = [
+            source.name,
+            entry.candidate.name,
+            entry.method,
+            entry.product or "",
+            entry.origin or "",
+            entry.content,
+            f"{entry.seen:%H:%M:%S}",
+            *(key for key, _ in source.headers),
+        ]
+        if query in "  ".join(fields).casefold():
+            rows.append(SourceRow(index, source, entry, new=match is None))
+    return rows
+
+
+def source_summaries(
+    settings: Settings, recent: tuple[RecentRequest, ...], keyword: str, width: int
+) -> list[str]:
+    summaries = []
+    for row in registered_rows(settings, keyword) + recent_rows(
+        settings, recent, keyword
+    ):
+        if row.recent:
+            prefix = f"最近请求 {row.number}. {row.source.name}  "
+            stamp = f"  {row.recent.seen:%H:%M:%S}"
+            preview = Text(row.recent.content)
+            preview.truncate(
+                max(1, width - Text(prefix + stamp).cell_len), overflow="ellipsis"
+            )
+            summaries.append(prefix + preview.plain + stamp)
+        else:
+            summaries.append(
+                f"已登记 {row.number}. {row.source.name}  {row.source.ruleset or '跟随默认'}"
+            )
+    return summaries
+
+
+class SourceTable(DataTable[Text]):
+    """Keep single clicks distinct from Enter and genuine double clicks."""
+
+    def __init__(self, *, registered: bool) -> None:
+        super().__init__(
+            show_header=not registered,
+            classes="source-names" if registered else "request-history",
+            cursor_type="row",
+            show_row_labels=False,
+            cursor_foreground_priority="renderable",
+        )
+        self.first_click: int | None = None
+        self.entries: list[SourceRow] = []
+        self.rendered_width = 0
+
+    @property
+    def selected(self) -> SourceRow | None:
+        return self.entries[self.cursor_row] if self.entries else None
+
+    def set_entries(self, entries: list[SourceRow]) -> None:
+        if self.entries == entries and self.columns:
+            return
+        previous = self.selected
+        position = 0
+        if previous and entries:
+            for index, row in enumerate(entries):
+                if previous.same_item(row):
+                    position = index
+                    break
+            else:
+                position = min(self.cursor_row, len(entries) - 1)
+        self.entries = entries
+        self.render_rows(position)
+
+    def on_resize(self) -> None:
+        if self.size.width and self.size.width != self.rendered_width:
+            self.render_rows(self.cursor_row)
+
+    def render_rows(self, position: int) -> None:
+        self.first_click = None
+        self.clear(columns=True)
+        self.rendered_width = self.size.width
+        # Leave a cell for the scrollbar and one space on either side of each cell.
+        width = (self.rendered_width or self.app.size.width - 4) - 1
+        name_width = (
+            min(26, max(18, width // 4)) if self.show_header else max(1, width - 2)
+        )
+        self.add_column("来源名称", width=name_width)
+        content_width = max(1, width - name_width - 2 * 8 - 4 * 2)
+        if self.show_header:
+            self.add_column("登记状态", width=8)
+            self.add_column("请求内容", width=content_width)
+            self.add_column("请求时间", width=8)
+        for row in self.entries:
+            name = Text(f"{row.number}  {row.source.name}", no_wrap=True)
+            name.truncate(name_width, overflow="ellipsis")
+            if row.recent:
+                status = (
+                    Text("未登记", "#a6a6a6") if row.new else Text("已登记", "#63d98b")
+                )
+                content = Text(row.recent.content, no_wrap=True)
+                content.truncate(content_width, overflow="ellipsis")
+                self.add_row(name, status, content, Text(f"{row.recent.seen:%H:%M:%S}"))
+            else:
+                self.add_row(name)
+        if self.entries:
+            self.move_cursor(row=position)
+
+    def on_click(self, event: events.Click) -> None:
+        # DataTable normally selects a cell on any click at the cursor.
+        event.prevent_default()
+        row = event.style.meta.get("row", -1)
+        previous = self.first_click
+        self.first_click = None
+        if event.button != 1 or not 0 <= row < self.row_count:
+            return
+        self.focus()
+        # The clicked row is already visible. Scrolling to the previous cursor
+        # here would move the row under the pointer before the second click.
+        self.move_cursor(row=row, scroll=False)
+        if event.chain == 1:
+            self.first_click = row
+        elif event.chain == 2 and previous == row:
+            self.action_select_cursor()
+
+
+class SourcePreview(VerticalScroll, can_focus=False):
+    DEFAULT_CSS = """
+    SourcePreview { width: 1fr; height: 1fr; padding: 0 1; border: round $panel; scrollbar-size-vertical: 1; }
+    """
+
+    def __init__(self) -> None:
+        self.body = Static(markup=False)
+        super().__init__(self.body)
+
+    def show_source(self, source: Source, default: str) -> None:
+        binding = source.ruleset or f"跟随默认（当前为「{default}」）"
+        conditions = [
+            f"{label}  {value}"
+            for label, value in (
+                ("请求方式", source.method),
+                ("Origin", source.origin),
+                ("UA 产品名", source.product),
+                *source.headers,
+            )
+            if value is not None
+        ]
+        lines = [source.name, f"使用的规则集  {binding}", "", "匹配条件"]
+        lines.extend(conditions or ["仅按 X-VoxRelay-Source 名称匹配"])
+        text = "\n".join(lines)
+        if self.body.content != text:
+            self.body.update(text)
+            self.scroll_home(animate=False)
+
+
+class SourceSection(Vertical):
+    DEFAULT_CSS = """
+    SourceSection { height: 1fr; }
+    SourceSection Input { margin: 1 0; }
+    SourceSection .empty { height: 1fr; content-align: center middle; text-align: center; color: $text-muted; }
+    SourceSection SourceTable {
+        height: 1fr; border: none; padding: 0; background: $surface;
+        scrollbar-size-vertical: 1; overflow-x: hidden;
+    }
+    SourceSection .source-names { width: 38%; margin-right: 2; border: tall $border-blurred; }
+    SourceSection .source-names:focus { border: tall $border; }
+    SourceSection .request-history.empty-table { height: 1; }
+    SourceSection SourceTable > .datatable--header {
+        color: $text-muted; background: $surface-lighten-1; text-style: none;
+    }
+    """
+
+    def __init__(self, registered: bool):
+        super().__init__()
+        self.registered = registered
+        self.caption = "已登记" if registered else "最近请求"
+        self.tab = Tab(
+            self.caption, id="registered-tab" if registered else "recent-tab"
+        )
+        placeholder = (
+            "按名称、规则集或匹配条件筛选"
+            if registered
+            else "按名称、请求内容或请求特征筛选"
+        )
+        self.search = Input(placeholder=placeholder, select_on_focus=False)
+        self.empty = Static(classes="empty")
+        self.listing = SourceTable(registered=registered)
+        self.preview = SourcePreview() if registered else None
+        self.body = (
+            Horizontal(self.listing, self.preview) if self.preview else self.listing
+        )
+
+    def compose(self) -> ComposeResult:
+        yield self.search
+        yield self.body
+        yield self.empty
+
+    def update_rows(self, rows: list[SourceRow], has_data: bool) -> None:
+        label = f"{self.caption} {len(rows)}"
+        if self.tab.label_text != label:
+            self.tab.label = label
+        if self.registered:
+            message = (
+                "没有匹配的来源"
+                if has_data
+                else "暂无已登记来源\n切换到「最近请求」选择一条请求进行登记"
+            )
+            self.body.display = bool(rows)
+        else:
+            message = (
+                "没有匹配的请求"
+                if has_data
+                else "暂无请求记录\n客户端发起合成请求后，按 F5 刷新"
+            )
+            self.listing.set_class(not rows, "empty-table")
+        self.listing.can_focus = bool(rows)
+        self.empty.display = not rows
+        self.empty.update(message)
+        self.listing.set_entries(rows)
+
+
+class UnregisterDialog(ModalScreen[bool]):
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("escape", "app.pop_screen", "返回"),
+        ("left", "focus('#keep')", "保留"),
+        ("right", "focus('#confirm')", "确认"),
+    ]
+    AUTO_FOCUS = "#keep"
+
+    def __init__(self, name: str):
+        super().__init__()
+        self.name_label = name
+
+    def compose(self) -> ComposeResult:
+        question = Text(f"要取消「{self.name_label}」的登记吗？")
+        with Vertical(classes="dialog") as dialog:
+            dialog.styles.width = min(62, max(34, question.cell_len + 6))
+            yield Static(question)
+            with Horizontal():
+                yield Button(Text("[ 保留 ]"), id="keep", compact=True)
+                yield Button(Text("[ 确认 ]"), id="confirm", compact=True)
+
+    def on_click(self, event: events.Click) -> None:
+        if event.screen_offset not in self.query_one(".dialog").region:
+            self.dismiss(False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "confirm")
+
+
+class SourceScreen(ManagementScreen):
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("escape", "app.pop_screen", "返回"),
+        ("f5", "refresh_clients", "刷新"),
+        Binding("ctrl+up", "reorder(-1)", "上移", priority=True),
+        Binding("ctrl+down", "reorder(1)", "下移", priority=True),
+        ("f9", "unregister", "取消登记"),
+        Binding("f6,ctrl+tab,ctrl+shift+tab", "switch_tab", "切换标签", priority=True),
+        *(replace(binding, priority=True) for binding in LIST_NAVIGATION),
+    ]
+    AUTO_FOCUS = "Input"
+    DEFAULT_CSS = """
+    SourceScreen #source-tabs { height: 1; }
+    SourceScreen Tabs { width: 1fr; height: 1; }
+    SourceScreen Tabs Underline { display: none; }
+    SourceScreen Tab { margin-right: 1; padding: 0 2; background: $surface; }
+    SourceScreen Tab.-active { text-style: bold; color: #ffffff; background: $primary; }
+    SourceScreen #switch-source-tab { margin-left: 2; }
+    SourceScreen #switch-source-tab, SourceScreen #reorder-hint { width: auto; color: $text-muted; }
+    """
+
+    def __init__(self, api: Flask) -> None:
+        super().__init__()
+        self.store: ConfigStore = api.config["CONFIG_STORE"]
+        self.api = api
+        self.registered = SourceSection(True)
+        self.recent = SourceSection(False)
+        self.settings = self.store.load()
+        self.active = (
+            self.recent
+            if not self.settings.sources
+            and api.extensions["recent_requests"].snapshot()
+            else self.registered
+        )
+        self.tabs = Tabs(
+            self.registered.tab, self.recent.tab, active=self.active.tab.id
+        )
+        self.tabs.can_focus = False
+        self.registered.display = self.active is self.registered
+        self.recent.display = self.active is self.recent
+        self.open_source = Shortcut("Enter", "打开", "open", id="open-source")
+        self.open_source.disabled = True
+        self.reorder_hint = Static("Ctrl+↑↓ 调整顺序", id="reorder-hint")
+        self.unregister = Shortcut(
+            "F9", "取消登记", "unregister", id="unregister-selected"
+        )
+        self.reorder_hint.display = self.unregister.display = False
+
+    def compose(self) -> ComposeResult:
+        yield Static("来源管理", classes="page-title")
+        with Horizontal(id="source-tabs"):
+            yield self.tabs
+            yield Static("F6 切换标签", id="switch-source-tab")
+        yield self.registered
+        yield self.recent
+        with Horizontal(classes="actions"):
+            yield self.open_source
+            yield Shortcut("F5", "刷新", "refresh_clients", id="refresh-sources")
+            yield Shortcut("Esc", "返回", "app.pop_screen", id="leave-sources")
+            yield self.reorder_hint
+            yield self.unregister
+
+    def action_open(self) -> None:
+        row = self.active.listing.selected
+        if row:
+            self.app.push_screen(SourceEditor(self.store, row.source, new=row.new))
+
+    def action_switch_tab(self) -> None:
+        self.tabs.action_next_tab()
+
+    def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
+        self.active = (
+            self.registered if event.tab is self.registered.tab else self.recent
+        )
+        self.registered.display = self.active is self.registered
+        self.recent.display = self.active is self.recent
+        self.set_focus(self.active.search)
+        self.update_selection()
+
+    async def action_move(self, direction: str) -> None:
+        if self.active.listing.entries:
+            await self.active.listing.run_action(direction)
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table is self.active.listing:
+            self.update_selection()
+
+    def update_selection(self) -> None:
+        section = self.active
+        selected = section.listing.selected
+        if selected is None:
+            self.set_focus(section.search)
+        elif section.preview:
+            section.preview.show_source(selected.source, self.settings.default)
+        self.open_source.disabled = selected is None
+        label = "登记" if selected and selected.new else "打开"
+        self.open_source.update(Text.assemble(("Enter", "bold #ffffff"), " ", label))
+        self.unregister.display = selected is not None and section.registered
+        self.reorder_hint.display = (
+            self.unregister.display and len(section.listing.entries) > 1
+        )
+
+    def save_sources(
+        self, original: tuple[Source, ...], updated: tuple[Source, ...]
+    ) -> None:
+        try:
+            settings = self.store.load()
+            if settings.sources != original:
+                raise ValueError("来源配置已更改，请刷新后重试。")
+            self.store.save(replace(settings, sources=updated))
+        except (ValueError, TypeError, OSError, tomlkit.exceptions.TOMLKitError) as exc:
+            self.notify(str(exc), severity="error")
+            return
+        self.refresh_list()
+
+    def action_reorder(self, offset: int) -> None:
+        index = self.registered.listing.cursor_row
+        rows = self.registered.listing.entries
+        if (
+            self.active is not self.registered
+            or not rows
+            or not 0 <= index + offset < len(rows)
+        ):
+            return
+        # Swap only visible neighbours, preserving the slots of filtered-out sources.
+        left, right = rows[index].number - 1, rows[index + offset].number - 1
+        updated = list(self.settings.sources)
+        updated[left], updated[right] = updated[right], updated[left]
+        self.save_sources(self.settings.sources, tuple(updated))
+
+    def action_unregister(self) -> None:
+        selected = self.active.listing.selected
+        if selected is None or not self.active.registered:
+            return
+        original = self.settings.sources
+        index = selected.number - 1
+
+        def confirm(accepted: bool | None) -> None:
+            if accepted:
+                self.save_sources(original, original[:index] + original[index + 1 :])
+
+        self.app.push_screen(UnregisterDialog(selected.source.name), confirm)
+
+    def action_refresh_clients(self) -> None:
+        self.refresh_list()
+
+    def on_screen_resume(self) -> None:
+        self.refresh_list()
+
+    def on_input_changed(self) -> None:
+        self.refresh_list()
+
+    def refresh_list(self) -> None:
+        self.settings = self.store.load()
+        recent = self.api.extensions["recent_requests"].snapshot()
+        self.registered.update_rows(
+            registered_rows(self.settings, self.registered.search.value),
+            bool(self.settings.sources),
+        )
+        self.recent.update_rows(
+            recent_rows(self.settings, recent, self.recent.search.value), bool(recent)
+        )
+        self.update_selection()
+
+    def on_input_submitted(self) -> None:
+        self.action_open()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table is self.active.listing:
+            self.action_open()
+
+
+class SourceEditor(ManagementScreen):
+    AUTO_FOCUS = "Input"
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("escape", "leave", "返回"),
+        ("ctrl+s", "save", "保存"),
+    ]
+    DEFAULT_CSS = """
+    SourceEditor Input, SourceEditor Select { width: 1fr; }
+    SourceEditor .group-label { margin-top: 1; text-style: bold; }
+    """
+
+    def __init__(
+        self, store: ConfigStore, source: Source, *, new: bool = False
+    ) -> None:
+        super().__init__()
+        self.store = store
+        self.original = None if new else source
+        self.initial = source
+        self.settings = store.load()
+
+    def compose(self) -> ComposeResult:
+        self.status = Static(classes="page-title")
+        yield self.status
+        with VerticalScroll():
+            self.title_input = Input(self.initial.name)
+            self.title_input.border_title = "来源名称"
+            yield self.title_input
+            yield Static("使用的规则集", classes="group-label")
+            self.binding = Select(
+                [
+                    (Text(f"跟随默认（当前为「{self.settings.default}」）"), ""),
+                    *((Text(name), name) for name in self.settings.rulesets),
+                ],
+                allow_blank=False,
+                value=self.initial.ruleset or "",
+            )
+            yield self.binding
+            yield Static(
+                "匹配条件 · 留空即忽略，全部留空时仅按 X-VoxRelay-Source 名称匹配",
+                classes="group-label",
+            )
+            self.method = Input(self.initial.method or "")
+            self.method.border_title = "请求方式 GET / POST"
+            yield self.method
+            self.origin = Input(self.initial.origin or "")
+            self.origin.border_title = "Origin"
+            yield self.origin
+            self.product = Input(self.initial.product or "")
+            self.product.border_title = "UA 产品名（不含版本号）"
+            yield self.product
+            headers = tomlkit.inline_table()
+            headers.update(dict(self.initial.headers))
+            self.headers_input = Input(
+                headers.as_string() if headers else "", placeholder='{ X-Device = "A" }'
+            )
+            self.headers_input.border_title = "其他请求头（TOML）"
+            yield self.headers_input
+        with Horizontal(classes="actions"):
+            yield Shortcut("Ctrl+S", "保存", "save", id="save-source")
+            yield Shortcut("Esc", "返回", "leave", id="leave-source")
+
+    def has_changes(self) -> bool:
+        try:
+            return self.draft() != self.initial
+        except (ValueError, tomlkit.exceptions.TOMLKitError):
+            return True
+
+    def update_status(self) -> None:
+        label = "登记为来源" if not self.original else "来源设置"
+        self.status.update(
+            label + ("  ·  未保存" if not self.original or self.has_changes() else "")
+        )
+
+    def on_mount(self) -> None:
+        self.update_status()
+
+    def on_input_changed(self) -> None:
+        self.update_status()
+
+    def on_select_changed(self) -> None:
+        self.update_status()
+
+    def draft(self) -> Source:
+        headers = tomlkit.parse(
+            "headers = " + (self.headers_input.value.strip() or "{}")
+        ).unwrap()["headers"]
+        if not isinstance(headers, dict) or not all(
+            isinstance(v, str) for v in headers.values()
+        ):
+            raise ValueError('请求头示例 { X-Device = "A" }')
+        return Source(
+            self.title_input.value.strip(),
+            str(self.binding.value) or None,
+            self.method.value.strip().upper() or None,
+            self.origin.value.strip() or None,
+            self.product.value.strip() or None,
+            tuple(headers.items()),
+        )
+
+    def persist(self) -> bool:
+        try:
+            current = self.store.load()
+            if current.sources != self.settings.sources or (
+                self.original and self.original not in current.sources
+            ):
+                raise ValueError("来源配置已更改，请重新打开来源设置。")
+            entries = list(current.sources)
+            item = self.draft()
+            rename = None
+            if self.original:
+                entries[entries.index(self.original)] = item
+                if self.original.name != item.name:
+                    rename = (self.original.name, item.name)
+            else:
+                entries.append(item)
+            updated = replace(current, sources=tuple(entries))
+            self.store.save(updated, source_rename=rename)
+        except (ValueError, TypeError, OSError, tomlkit.exceptions.TOMLKitError) as exc:
+            self.notify(str(exc), severity="error")
+            return False
+        self.settings = updated
+        self.original = self.initial = item
+        self.update_status()
+        return True
+
+    def action_save(self) -> None:
+        if self.persist():
+            self.notify("已保存")
+
+    def action_leave(self) -> None:
+        def leave(choice: str | None) -> None:
+            if choice == "discard" or (choice == "save" and self.persist()):
+                self.dismiss()
+
+        if self.has_changes():
+            self.app.push_screen(LeaveDialog(), leave)
+        else:
+            leave("discard")
