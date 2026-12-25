@@ -148,21 +148,20 @@ def test_quit_guards_edits_after_save(client: FlaskClient) -> None:
     asyncio.run(run())
 
 
-def test_save_guard_external_rule_and_default_changes(client, tmp_path):
-    path = tmp_path / "voxrelay.toml"
+def test_save_guard_external_rule_and_default_changes(client, config_path):
 
     async def run():
         terminal = VoxRelay(app)
         async with terminal.run_test() as pilot:
             await pilot.press("f4", "enter")
             for external in ('default = "弹幕"', '[rulesets."通用"]\nstrict = true'):
-                path.write_text(external, encoding="utf8")
+                config_path.write_text(external, encoding="utf8")
                 await pilot.press("ctrl+s")
-                assert path.read_text("utf8") == external
+                assert config_path.read_text("utf8") == external
                 assert "重新打开" in visible(terminal)
-            path.write_text('rate = "+10%"', encoding="utf8")
+            config_path.write_text('rate = "+10%"', encoding="utf8")
             await pilot.press("f6", "ctrl+s")
-            assert 'rate = "+10%"' in path.read_text("utf8")
+            assert 'rate = "+10%"' in config_path.read_text("utf8")
             assert "已保存" in visible(terminal)
 
     asyncio.run(run())

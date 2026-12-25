@@ -7,13 +7,13 @@ from speech.rules import DANMAKU, Replace, RuleSet
 def test_ruleset_changes_speech_and_reuses_only_matching_audio(
     client: FlaskClient,
     edge_requests: list[tuple[str, str, str]],
-    tmp_path,
+    config_path,
 ) -> None:
     original = "弹幕：  欢迎来到 C++ 直播间！"
     spoken = "旦幕 欢迎来到 C++ 直播间！"
     path = "/v1/audio/speech"
     assert client.get(path, query_string={"input": original}).status_code == 200
-    (tmp_path / "voxrelay.toml").write_text(
+    config_path.write_text(
         '[[sources]]\nname = "直播间"\nmethod = "GET"\nruleset = "弹幕"',
         encoding="utf8",
     )
@@ -44,14 +44,14 @@ def test_request_overrides_each_ruleset_default_independently(
     client: FlaskClient,
     edge_requests: list[tuple[str, str, str]],
     use_ruleset,
-    tmp_path,
+    config_path,
     ruleset: RuleSet,
     options: dict[str, object],
     voice: str,
     rate: str,
 ) -> None:
     if ruleset == DANMAKU:
-        (tmp_path / "voxrelay.toml").write_text(
+        config_path.write_text(
             '[[sources]]\nname = "直播间"\nmethod = "GET"\nruleset = "弹幕"',
             encoding="utf8",
         )

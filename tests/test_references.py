@@ -25,17 +25,16 @@ steps = [{old = "甲", new = "甲乙"}]
 
 
 def test_only_outer_ruleset_controls_strictness_and_voice(
-    client: FlaskClient, tmp_path: Path, edge_requests: list
+    client: FlaskClient, config_path: Path, edge_requests: list
 ) -> None:
-    path = tmp_path / "voxrelay.toml"
     broken = CHAIN.replace(
         "steps = [{old", 'strict = true\nsteps = [{old="", new=""}, {old'
     )
-    path.write_text(broken, encoding="utf8")
+    config_path.write_text(broken, encoding="utf8")
     url = "/v1/audio/speech"
     assert client.get(url, query_string={"input": "甲"}).status_code == 200
     assert edge_requests == [("甲乙", "zh-CN-XiaoxiaoNeural", "+20%")]
-    path.write_text(
+    config_path.write_text(
         broken.replace("strict = true", "").replace(
             '[rulesets."弹幕"]', '[rulesets."弹幕"]\nstrict = true'
         ),
@@ -50,21 +49,22 @@ def test_only_outer_ruleset_controls_strictness_and_voice(
 
 @pytest.mark.parametrize("target", ["弹幕", "通用", "不存在"])
 def test_invalid_reference_keeps_last_good_settings(
-    client: FlaskClient, tmp_path: Path, edge_requests: list, target: str
+    client: FlaskClient, config_path: Path, edge_requests: list, target: str
 ) -> None:
-    path = tmp_path / "voxrelay.toml"
-    path.write_text(CHAIN, encoding="utf8")
+    config_path.write_text(CHAIN, encoding="utf8")
     url = "/v1/audio/speech"
     client.get(url, query_string={"input": "甲"})
-    path.write_text(CHAIN.replace('ref = "读音"', f'ref = "{target}"'), encoding="utf8")
+    config_path.write_text(
+        CHAIN.replace('ref = "读音"', f'ref = "{target}"'), encoding="utf8"
+    )
     assert client.get(url, query_string={"input": "甲2"}).status_code == 200
     assert edge_requests[-1] == ("甲乙2", "zh-CN-XiaoxiaoNeural", "+20%")
 
 
 def test_repeated_reference_in_draft_command_and_request(
-    client: FlaskClient, tmp_path: Path, edge_requests: list
+    client: FlaskClient, config_path: Path, edge_requests: list
 ) -> None:
-    (tmp_path / "voxrelay.toml").write_text(CHAIN, encoding="utf8")
+    config_path.write_text(CHAIN, encoding="utf8")
 
     async def run() -> None:
         terminal = VoxRelay(app)
@@ -92,9 +92,9 @@ def test_repeated_reference_in_draft_command_and_request(
 
 
 def test_edit_shared_rule_shows_impact_and_propagates_on_save(
-    client: FlaskClient, tmp_path: Path, edge_requests: list
+    client: FlaskClient, config_path: Path, edge_requests: list
 ) -> None:
-    (tmp_path / "voxrelay.toml").write_text(
+    config_path.write_text(
         CHAIN
         + """
 [rulesets."旁白"]
@@ -135,10 +135,9 @@ ruleset = "旁白"
 
 @pytest.mark.parametrize("keep", [True, False])
 def test_copy_only_follows_retained_internal_references(
-    client: FlaskClient, tmp_path: Path, edge_requests: list, keep: bool
+    client: FlaskClient, config_path: Path, edge_requests: list, keep: bool
 ) -> None:
-    path = tmp_path / "voxrelay.toml"
-    path.write_text(
+    config_path.write_text(
         CHAIN.replace('steps = [{ref = "通用"}]', "steps = []"), encoding="utf8"
     )
 
@@ -177,8 +176,8 @@ def test_copy_only_follows_retained_internal_references(
     asyncio.run(run())
 
 
-def test_copy_cycle_requires_expansion(client: FlaskClient, tmp_path: Path) -> None:
-    (tmp_path / "voxrelay.toml").write_text(CHAIN, encoding="utf8")
+def test_copy_cycle_requires_expansion(client: FlaskClient, config_path: Path) -> None:
+    config_path.write_text(CHAIN, encoding="utf8")
 
     async def run() -> None:
         terminal = VoxRelay(app)
@@ -195,9 +194,9 @@ def test_copy_cycle_requires_expansion(client: FlaskClient, tmp_path: Path) -> N
 
 
 def test_copy_reference_without_internal_references(
-    client: FlaskClient, tmp_path: Path
+    client: FlaskClient, config_path: Path
 ) -> None:
-    (tmp_path / "voxrelay.toml").write_text(CHAIN, encoding="utf8")
+    config_path.write_text(CHAIN, encoding="utf8")
 
     async def run() -> None:
         terminal = VoxRelay(app)
@@ -217,9 +216,9 @@ def test_copy_reference_without_internal_references(
 
 @pytest.mark.parametrize("action", [("delete",), ("enter", "enter")])
 def test_delete_after_rebinding_and_resolving_reference(
-    client: FlaskClient, tmp_path: Path, action: tuple[str, ...]
+    client: FlaskClient, config_path: Path, action: tuple[str, ...]
 ) -> None:
-    (tmp_path / "voxrelay.toml").write_text(
+    config_path.write_text(
         CHAIN.replace(
             'steps = [{ref = "通用"}]', 'steps = [{collapse=true},{ref = "通用"}]'
         )

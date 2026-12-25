@@ -238,6 +238,7 @@ class ConfigStore:
             validated = _read(tomlkit.parse(content).unwrap())
             if validated != settings:
                 raise ValueError("保存的配置与当前设置不一致。")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             with NamedTemporaryFile(dir=self.path.parent, delete=False) as file:
                 temp = Path(file.name)
                 try:

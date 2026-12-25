@@ -18,7 +18,9 @@ app.config["CORS_ALLOWED_ORIGINS"] = (
     "chrome-extension://hdhinadidafjejdhmfkjgnolgimiaplp",
 )
 app.extensions["recent_requests"] = RecentRequests()
-app.config["CONFIG_STORE"] = ConfigStore(Path("voxrelay.toml"), app.logger)
+app.config["CONFIG_STORE"] = ConfigStore(
+    Path(app.root_path) / "config" / "settings.toml", app.logger
+)
 cast(DefaultJSONProvider, app.json).ensure_ascii = False
 app.logger.setLevel(logging.INFO)
 app.register_blueprint(openai_compat)

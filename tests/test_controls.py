@@ -178,8 +178,8 @@ def test_global_navigation_protects_draft_from_preview(client):
         asyncio.run(run(size))
 
 
-def test_source_footer_opens_selected_source(client, tmp_path):
-    (tmp_path / "voxrelay.toml").write_text(
+def test_source_footer_opens_selected_source(client, config_path):
+    config_path.write_text(
         '[[sources]]\nname="First"\n[[sources]]\nname="Second"\n', encoding="utf8"
     )
 

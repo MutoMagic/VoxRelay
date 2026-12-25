@@ -9,6 +9,25 @@ from speech.config import ConfigStore
 MESSAGE = "弹幕：  欢迎来到 C++ 直播间！"
 
 
+def test_app_uses_project_config_directory() -> None:
+    from app import app
+
+    root = Path(__file__).resolve().parents[1]
+    assert app.config["CONFIG_STORE"].path == root / "config" / "settings.toml"
+
+
+def test_first_change_creates_config_directory(tmp_path: Path) -> None:
+    path = tmp_path / "config" / "settings.toml"
+    store = ConfigStore(path)
+    initial = store.load()
+    store.save(initial)
+    assert not path.parent.exists()
+
+    changed = replace(initial, default="弹幕")
+    store.save(changed)
+    assert ConfigStore(path).load() == changed
+
+
 def speak(client: FlaskClient) -> None:
     assert (
         client.get("/v1/audio/speech", query_string={"input": MESSAGE}).status_code
@@ -17,13 +36,12 @@ def speak(client: FlaskClient) -> None:
 
 
 def test_custom_default_after_restart(
-    tmp_path: Path,
+    config_path: Path,
     client: FlaskClient,
     monkeypatch: pytest.MonkeyPatch,
     edge_requests: list[tuple[str, str, str]],
 ) -> None:
-    path = tmp_path / "voxrelay.toml"
-    path.write_text(
+    config_path.write_text(
         """voice = "zh-CN-YunxiNeural"
 rate = "-5%"
 default = "直播"
@@ -36,18 +54,19 @@ steps = [
 """,
         encoding="utf8",
     )
-    monkeypatch.setitem(client.application.config, "CONFIG_STORE", ConfigStore(path))
+    monkeypatch.setitem(
+        client.application.config, "CONFIG_STORE", ConfigStore(config_path)
+    )
     speak(client)
     assert edge_requests == [("旦幕 欢迎来到 C++ 直播间！", "zh-CN-YunxiNeural", "-5%")]
 
 
 def test_sparse_save_preserves_order_and_comments(
-    tmp_path: Path,
+    config_path: Path,
     client: FlaskClient,
     monkeypatch: pytest.MonkeyPatch,
     edge_requests: list[tuple[str, str, str]],
 ) -> None:
-    path = tmp_path / "voxrelay.toml"
     original = """# 直播
 default = "通用" # 当前
 # voice = "zh-CN-YunxiNeural"
@@ -59,20 +78,20 @@ steps = [
 ]
 strict = true
 """
-    path.write_text(original, encoding="utf8")
-    store = ConfigStore(path)
+    config_path.write_text(original, encoding="utf8")
+    store = ConfigStore(config_path)
     settings = store.load()
     store.save(replace(settings, default="弹幕"))
-    assert path.read_text(encoding="utf8") == original.replace("通用", "弹幕")
-    restart = ConfigStore(path)
+    assert config_path.read_text(encoding="utf8") == original.replace("通用", "弹幕")
+    restart = ConfigStore(config_path)
     monkeypatch.setitem(client.application.config, "CONFIG_STORE", restart)
     speak(client)
     assert edge_requests == [
         ("旦幕：  欢迎来到 C++ 直播间！", "zh-CN-XiaoxiaoNeural", "+20%")
     ]
-    before = path.stat().st_mtime_ns
+    before = config_path.stat().st_mtime_ns
     restart.save(restart.load())
-    assert path.stat().st_mtime_ns == before
+    assert config_path.stat().st_mtime_ns == before
 
 
 @pytest.mark.parametrize(
@@ -93,21 +112,20 @@ strict = true
 )
 def test_reload_recovers_after_invalid_edit(
     bad: str,
-    tmp_path: Path,
+    config_path: Path,
     client: FlaskClient,
     monkeypatch: pytest.MonkeyPatch,
     edge_requests: list[tuple[str, str, str]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    path = tmp_path / "voxrelay.toml"
-    path.write_text('default = "弹幕"', encoding="utf8")
-    store = ConfigStore(path)
+    config_path.write_text('default = "弹幕"', encoding="utf8")
+    store = ConfigStore(config_path)
     monkeypatch.setitem(client.application.config, "CONFIG_STORE", store)
     assert store.load().default == "弹幕"
-    path.write_text(bad, encoding="utf8")
+    config_path.write_text(bad, encoding="utf8")
     speak(client)
-    assert "voxrelay.toml" in caplog.text
-    path.write_text('rate = "+10%"', encoding="utf8")
+    assert "settings.toml" in caplog.text
+    config_path.write_text('rate = "+10%"', encoding="utf8")
     speak(client)
     assert edge_requests == [
         ("旦幕 欢迎来到 C++ 直播间！", "zh-CN-XiaoxiaoNeural", "+20%"),
@@ -115,14 +133,13 @@ def test_reload_recovers_after_invalid_edit(
     ]
 
 
-def test_save_rules_and_clear_builtin_rate(tmp_path: Path) -> None:
+def test_save_rules_and_clear_builtin_rate(config_path: Path) -> None:
     from speech.rules import CollapseWhitespace, Replace, RuleSet
 
-    path = tmp_path / "voxrelay.toml"
-    store = ConfigStore(path)
+    store = ConfigStore(config_path)
     initial = store.load()
     store.save(initial)
-    assert not path.exists()
+    assert not config_path.exists()
     rules = initial.rulesets.copy()
     rules["弹幕"] = replace(rules["弹幕"], rate=None)
     rules["朗读"] = RuleSet(
@@ -130,33 +147,31 @@ def test_save_rules_and_clear_builtin_rate(tmp_path: Path) -> None:
     )
     updated = replace(initial, default="朗读", rulesets=rules)
     store.save(updated)
-    assert ConfigStore(path).load() == updated
-    assert "voice" not in path.read_text(encoding="utf8")
+    assert ConfigStore(config_path).load() == updated
+    assert "voice" not in config_path.read_text(encoding="utf8")
     store.save(initial)
-    assert ConfigStore(path).load() == initial
+    assert ConfigStore(config_path).load() == initial
 
 
-def test_builtin_can_be_removed_after_switching_default(tmp_path: Path) -> None:
-    path = tmp_path / "voxrelay.toml"
-    store = ConfigStore(path)
+def test_builtin_can_be_removed_after_switching_default(config_path: Path) -> None:
+    store = ConfigStore(config_path)
     settings = store.load()
     new = replace(
         settings, default="弹幕", rulesets={"弹幕": settings.rulesets["弹幕"]}
     )
     store.save(new)
-    assert ConfigStore(path).load() == new
+    assert ConfigStore(config_path).load() == new
 
 
-def test_unknown_step_cannot_be_saved_as_collapse(tmp_path: Path) -> None:
+def test_unknown_step_cannot_be_saved_as_collapse(config_path: Path) -> None:
     from typing import cast
 
     from speech.rules import Step
 
-    path = tmp_path / "voxrelay.toml"
-    store = ConfigStore(path)
+    store = ConfigStore(config_path)
     settings = store.load()
     rule = settings.rulesets[settings.default]
     settings.rulesets[rule.name] = replace(rule, steps=(cast(Step, object()),))
     with pytest.raises(TypeError, match="未知预处理规则"):
         store.save(settings)
-    assert not path.exists()
+    assert not config_path.exists()

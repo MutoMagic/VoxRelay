@@ -14,9 +14,16 @@ from speech.sources import RecentRequests
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FlaskClient:
+def config_path(tmp_path: Path) -> Path:
+    directory = tmp_path / "config"
+    directory.mkdir()
+    return directory / "settings.toml"
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch, config_path: Path) -> FlaskClient:
     monkeypatch.setitem(
-        app.config, "CONFIG_STORE", ConfigStore(tmp_path / "voxrelay.toml", app.logger)
+        app.config, "CONFIG_STORE", ConfigStore(config_path, app.logger)
     )
     monkeypatch.setattr(speech_synthesis, "CACHE_STORE", {})
     monkeypatch.setitem(app.extensions, "recent_requests", RecentRequests())

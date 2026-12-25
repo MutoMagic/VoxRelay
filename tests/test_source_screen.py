@@ -52,7 +52,7 @@ def test_recent_requests_are_bounded_and_filterable(client: FlaskClient, edge_re
 
 
 def test_register_rename_restart_and_unregister(
-    client: FlaskClient, edge_requests, tmp_path, monkeypatch
+    client: FlaskClient, edge_requests, config_path, monkeypatch
 ):
     from speech.config import ConfigStore
     from speech.sources import RecentRequests
@@ -110,9 +110,7 @@ def test_register_rename_restart_and_unregister(
             assert visible(terminal).count("浏览器扩展 hdhinadi [通用] " + text) == 2
 
         monkeypatch.setitem(app.extensions, "recent_requests", RecentRequests())
-        monkeypatch.setitem(
-            app.config, "CONFIG_STORE", ConfigStore(tmp_path / "voxrelay.toml")
-        )
+        monkeypatch.setitem(app.config, "CONFIG_STORE", ConfigStore(config_path))
         terminal = VoxRelay(app, debug=True)
         async with terminal.run_test(size=(110, 24)) as pilot:
             await pilot.press("f3")
@@ -136,10 +134,9 @@ def test_register_rename_restart_and_unregister(
 
 
 def test_edit_conditions_preserves_priority_and_guards_real_changes(
-    client, tmp_path, edge_requests, caplog, monkeypatch
+    client, config_path, edge_requests, caplog, monkeypatch
 ):
-    path = tmp_path / "voxrelay.toml"
-    path.write_text(
+    config_path.write_text(
         """
 [[sources]]
 name = "first"
@@ -169,7 +166,7 @@ ruleset = "弹幕"
 
     from speech.config import ConfigStore
 
-    store = ConfigStore(path)
+    store = ConfigStore(config_path)
     assert [(s.name, s.method) for s in store.load().sources] == [
         ("first", "GET"),
         ("second", "GET"),
@@ -179,11 +176,10 @@ ruleset = "弹幕"
     assert "first [通用]" in caplog.text
 
 
-def test_query_names_and_add_custom_header(client, edge_requests, caplog, tmp_path):
+def test_query_names_and_add_custom_header(client, edge_requests, caplog, config_path):
     from speech.config import ConfigStore
 
-    path = tmp_path / "voxrelay.toml"
-    path.write_text('[[sources]]\nname = "Existing"\n', encoding="utf8")
+    config_path.write_text('[[sources]]\nname = "Existing"\n', encoding="utf8")
     for headers in [
         {"User-Agent": ""},
         {"Origin": "moz-extension://12345678-abcdef", "User-Agent": "Mozilla/5.0"},
@@ -212,7 +208,7 @@ def test_query_names_and_add_custom_header(client, edge_requests, caplog, tmp_pa
             )
 
     asyncio.run(run())
-    sources = ConfigStore(path).load().sources
+    sources = ConfigStore(config_path).load().sources
     assert [s.name for s in sources] == ["Existing", "Reader"]
     assert dict(sources[-1].headers) == {"X-Device": "A"}
     for device, expected in [("B", "Reader"), ("A", "Reader")]:
@@ -224,10 +220,9 @@ def test_query_names_and_add_custom_header(client, edge_requests, caplog, tmp_pa
         assert expected + " [通用]" in caplog.text
 
 
-def test_rename_preserves_source_table(client, tmp_path):
-    path = tmp_path / "voxrelay.toml"
+def test_rename_preserves_source_table(client, config_path):
     original = '[[sources]]\nmethod = "GET" # keep\n# origin = "https://example.org"\nname = "old" # label\n'
-    path.write_text(original, encoding="utf8")
+    config_path.write_text(original, encoding="utf8")
 
     async def run():
         terminal = VoxRelay(app)
@@ -235,19 +230,18 @@ def test_rename_preserves_source_table(client, tmp_path):
             await pilot.press(
                 "f3", "enter", "home", "ctrl+k", *"new", "ctrl+s", "ctrl+s"
             )
-            assert path.read_text("utf8") == original.replace("old", "new")
-            path.write_text(original, encoding="utf8")
+            assert config_path.read_text("utf8") == original.replace("old", "new")
+            config_path.write_text(original, encoding="utf8")
             await pilot.press("end", "x", "ctrl+s")
-            assert path.read_text("utf8") == original
+            assert config_path.read_text("utf8") == original
             assert "未保存" in visible(terminal)
 
     asyncio.run(run())
 
 
-def test_f9_only_unregisters_from_source_list(client, tmp_path):
-    path = tmp_path / "voxrelay.toml"
+def test_f9_only_unregisters_from_source_list(client, config_path):
     original = '[[sources]]\nname = "old"\n'
-    path.write_text(original, encoding="utf8")
+    config_path.write_text(original, encoding="utf8")
 
     async def run():
         terminal = VoxRelay(app)
@@ -255,7 +249,7 @@ def test_f9_only_unregisters_from_source_list(client, tmp_path):
             await pilot.press("f3", "enter", "f9")
             assert "来源设置" in visible(terminal)
             assert "取消登记" not in visible(terminal)
-            assert path.read_text("utf8") == original
+            assert config_path.read_text("utf8") == original
             await pilot.press("end", "x", "f9")
             assert "未保存" in visible(terminal)
             assert not terminal.screen.is_modal
@@ -263,23 +257,21 @@ def test_f9_only_unregisters_from_source_list(client, tmp_path):
             assert "放弃修改" in visible(terminal)
             await pilot.press("down", "enter", "tab", "f9")
             assert "确认取消「old」的来源登记" in visible(terminal)
-            assert path.read_text("utf8") == original
+            assert config_path.read_text("utf8") == original
             await pilot.press("down", "enter")
             await pilot.pause()
-            assert "sources" not in path.read_text("utf8")
+            assert "sources" not in config_path.read_text("utf8")
             assert "暂无已登记来源" in visible(terminal)
             assert isinstance(terminal.focused, Input)
 
     asyncio.run(run())
 
 
-def test_manage_source_with_mouse(client, tmp_path):
+def test_manage_source_with_mouse(client, config_path):
     from speech.config import ConfigStore
 
-    path = tmp_path / "voxrelay.toml"
-
     async def run(size):
-        path.write_text(
+        config_path.write_text(
             '[[sources]]\nname = "Reader"\nmethod = "GET"\n[[sources]]\nname = "Other"\n',
             encoding="utf8",
         )
@@ -319,7 +311,7 @@ def test_manage_source_with_mouse(client, tmp_path):
             assert "未保存" in visible(terminal)
             await click(" 保存 ")
             await pilot.press("ctrl+s")
-            assert [s.name for s in ConfigStore(path).load().sources] == [
+            assert [s.name for s in ConfigStore(config_path).load().sources] == [
                 "Readerx",
                 "Other",
             ]
@@ -328,14 +320,13 @@ def test_manage_source_with_mouse(client, tmp_path):
             await click("取消登记")
             assert "确认取消「Readerx」的来源登记" in visible(terminal)
             await pilot.press("escape")
-            assert "Readerx" in path.read_text("utf8")
+            assert "Readerx" in config_path.read_text("utf8")
 
     asyncio.run(run((80, 24)))
     asyncio.run(run((120, 30)))
 
 
-def test_source_columns_and_context_actions(client, tmp_path, edge_requests):
-    path = tmp_path / "voxrelay.toml"
+def test_source_columns_and_context_actions(client, config_path, edge_requests):
     original = """
 [[sources]]
 name = "朗读"
@@ -348,7 +339,7 @@ headers = { X-Device = "A" }
 name = "manual"
 ruleset = "通用"
 """
-    path.write_text(original, encoding="utf8")
+    config_path.write_text(original, encoding="utf8")
     client.get(
         "/v1/audio/speech",
         query_string={"input": "test\n第二行" + "很长" * 50 + "needle"},
@@ -429,7 +420,7 @@ ruleset = "通用"
             assert "Studio" in visible(terminal) and "朗读" not in visible(terminal)
             await pilot.press("ctrl+up", "f9")
             assert not terminal.screen.is_modal
-            assert path.read_text("utf8") == original
+            assert config_path.read_text("utf8") == original
             await pilot.click("#registered-tab")
             await pilot.pause()
             assert (
@@ -449,9 +440,8 @@ ruleset = "通用"
     asyncio.run(run())
 
 
-def test_reorder_and_unregister_selected_source(client, tmp_path):
-    path = tmp_path / "voxrelay.toml"
-    path.write_text(
+def test_reorder_and_unregister_selected_source(client, config_path):
+    config_path.write_text(
         '[[sources]]\nname="Demo1"\n[[sources]]\nname="Other"\n[[sources]]\nname="Demo2"\n',
         encoding="utf8",
     )
@@ -484,23 +474,22 @@ def test_reorder_and_unregister_selected_source(client, tmp_path):
     asyncio.run(run())
 
 
-def test_source_actions_do_not_overwrite_external_changes(client, tmp_path):
-    path = tmp_path / "voxrelay.toml"
+def test_source_actions_do_not_overwrite_external_changes(client, config_path):
     original = '[[sources]]\nname="First"\n[[sources]]\nname="Second"\n'
-    path.write_text(original, encoding="utf8")
+    config_path.write_text(original, encoding="utf8")
 
     async def run():
         terminal = VoxRelay(app)
         async with terminal.run_test() as pilot:
             await pilot.press("f3")
             changed = original.replace("First", "Updated")
-            path.write_text(changed, encoding="utf8")
+            config_path.write_text(changed, encoding="utf8")
             await pilot.press("ctrl+down")
-            assert path.read_text("utf8") == changed
+            assert config_path.read_text("utf8") == changed
             await pilot.press("f5", "f9")
-            path.write_text(original, encoding="utf8")
+            config_path.write_text(original, encoding="utf8")
             await pilot.press("down", "enter")
-            assert path.read_text("utf8") == original
+            assert config_path.read_text("utf8") == original
 
     asyncio.run(run())
 
@@ -544,9 +533,8 @@ def test_empty_sources_and_unmatched_filter(client, edge_requests):
     asyncio.run(run((80, 24)))
 
 
-def test_recent_requests_follow_current_matches(client, tmp_path, edge_requests):
-    path = tmp_path / "voxrelay.toml"
-    path.write_text(
+def test_recent_requests_follow_current_matches(client, config_path, edge_requests):
+    config_path.write_text(
         '[[sources]]\nname="Reader"\nheaders={X-Device="A"}\nruleset="弹幕"\n',
         encoding="utf8",
     )
@@ -604,10 +592,10 @@ def test_recent_requests_follow_current_matches(client, tmp_path, edge_requests)
 
 
 def test_request_status_after_removing_overlapping_sources(
-    client, tmp_path, edge_requests, monkeypatch
+    client, config_path, edge_requests, monkeypatch
 ):
     monkeypatch.delenv("NO_COLOR", raising=False)
-    (tmp_path / "voxrelay.toml").write_text(
+    config_path.write_text(
         '[[sources]]\nname="直播间"\nmethod="GET"\nproduct="Reader"\n'
         '[[sources]]\nname="通用"\nmethod="GET"\n',
         encoding="utf8",
@@ -642,9 +630,9 @@ def test_request_status_after_removing_overlapping_sources(
 
 
 def test_source_tabs_preserve_cursor_scroll_and_filters(
-    client, tmp_path, edge_requests
+    client, config_path, edge_requests
 ):
-    (tmp_path / "voxrelay.toml").write_text(
+    config_path.write_text(
         "".join(f'[[sources]]\nname="Source{i}"\n' for i in range(20)), encoding="utf8"
     )
     for i in range(20):

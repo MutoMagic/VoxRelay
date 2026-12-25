@@ -22,9 +22,9 @@ LIVE = ("旦幕 欢迎来到 C++ 直播间！", "zh-CN-XiaoxiaoNeural", "+20%")
     ],
 )
 def test_most_specific_then_first_unless_named(
-    tmp_path: Path, client: FlaskClient, edge_requests, headers, expected
+    config_path: Path, client: FlaskClient, edge_requests, headers, expected
 ):
-    (tmp_path / "voxrelay.toml").write_text(
+    config_path.write_text(
         """
 [[sources]]
 name = "reader"
@@ -63,7 +63,7 @@ headers = { X-Device = "A" }
 
 
 def test_binding_survives_restart_then_unregisters(
-    client: FlaskClient, tmp_path: Path, edge_requests, caplog, monkeypatch
+    client: FlaskClient, config_path: Path, edge_requests, caplog, monkeypatch
 ):
     from dataclasses import replace
 
@@ -97,7 +97,7 @@ def test_binding_survives_restart_then_unregisters(
     )
     store.save(saved)
     check("直播间 [弹幕] " + LIVE[0])
-    store = ConfigStore(tmp_path / "voxrelay.toml")
+    store = ConfigStore(config_path)
     monkeypatch.setitem(client.application.config, "CONFIG_STORE", store)
     check("直播间 [弹幕] " + LIVE[0])
     store.save(replace(saved, sources=()))
@@ -106,12 +106,11 @@ def test_binding_survives_restart_then_unregisters(
 
 
 def test_switch_default_preserves_fixed_binding_and_order(
-    client: FlaskClient, tmp_path: Path, edge_requests, caplog
+    client: FlaskClient, config_path: Path, edge_requests, caplog
 ):
     from dataclasses import replace
 
-    path = tmp_path / "voxrelay.toml"
-    path.write_text(
+    config_path.write_text(
         """
 [[sources]]
 name = "fixed" # 固定
@@ -143,7 +142,7 @@ method = "GET"
     speak("B", "follow [弹幕]")
     store.save(replace(settings, default="弹幕", sources=(follow, fixed)))
     speak("A", "follow [弹幕]")
-    assert "# 固定" in path.read_text("utf8")
+    assert "# 固定" in config_path.read_text("utf8")
     assert edge_requests == [RAW, LIVE]
 
 
