@@ -314,8 +314,7 @@ class SourceScreen(ManagementScreen):
     SourceScreen Tab { margin-right: 1; padding: 0 2; background: $surface; }
     SourceScreen Tab.-active { text-style: bold; color: #ffffff; background: $primary; }
     SourceScreen #switch-source-tab { margin-left: 2; }
-    SourceScreen #reorder-hint { width: auto; color: $text-muted; }
-    SourceScreen #unregister-selected { dock: right; margin-right: 0; }
+    SourceScreen #switch-source-tab, SourceScreen #reorder-hint { width: auto; color: $text-muted; }
     """
 
     def __init__(self, api: Flask) -> None:
@@ -349,7 +348,7 @@ class SourceScreen(ManagementScreen):
         yield Static("来源管理", classes="page-title")
         with Horizontal(id="source-tabs"):
             yield self.tabs
-            yield Shortcut("F6", "切换标签", "switch_tab", id="switch-source-tab")
+            yield Static("F6 切换标签", id="switch-source-tab")
         yield self.registered
         yield self.recent
         with Horizontal(classes="actions"):

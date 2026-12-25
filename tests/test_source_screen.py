@@ -380,7 +380,12 @@ ruleset = "默认"
                     and "Origin  https://live.example.com" in output
                 )
                 assert "UA 产品名  ReadApp" in output and "X-Device  A" in output
-                assert "F9 取消登记" in output
+                actions = next(line for line in lines if "F9 取消登记" in line)
+                assert tabs.endswith("F6 切换标签  ")
+                assert actions.endswith("F9 取消登记  ")
+                await pilot.click("#switch-source-tab")
+                await pilot.pause()
+                assert "F9 取消登记" in visible(terminal)
                 await pilot.press("down")
                 await pilot.pause()
                 assert "固定「默认」" in visible(terminal)

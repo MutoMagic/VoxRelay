@@ -135,7 +135,9 @@ ManagementScreen > .page-title { margin: 1 2 0 2; }
 SourceScreen > #source-tabs { margin: 1 2 0 2; }
 ManagementScreen > .actions { height: 1; margin: 1 2; }
 ManagementScreen > .actions Shortcut { margin-right: 2; }
-ManagementScreen > .actions Shortcut.danger { dock: right; margin-right: 0; color: $error; }
+ManagementScreen > .actions Shortcut.danger,
+SourceScreen > .actions #unregister-selected { dock: right; margin-right: 0; }
+ManagementScreen > .actions Shortcut.danger { color: $error; }
 ManagementScreen > .actions Shortcut:disabled {
     opacity: 50%; color: $text-muted; pointer: default; background: transparent;
 }
