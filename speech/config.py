@@ -1,6 +1,5 @@
 import logging
 import re
-from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -25,7 +24,6 @@ from speech.rules import (
 from speech.sources import Source
 
 BUILTINS = {rule.name: rule for rule in (DEFAULT, DANMAKU)}
-LEGACY_DEFAULT = "默认"
 
 
 @dataclass(frozen=True)
@@ -138,57 +136,16 @@ def _source(item: dict[str, Any]) -> Source:
     return Source(**item, headers=tuple(headers.items()))
 
 
-def _ruleset_links(data: Any) -> Iterator[tuple[Any, str]]:
-    """Only these values identify rulesets. Never rewrite labels or replacement text."""
-    yield data, "default"
-    for source in data.get("sources", []):
-        if isinstance(source, dict):
-            yield source, "ruleset"
-    for table in data.get("rulesets", {}).values():
-        if isinstance(table, dict) and isinstance(table.get("steps"), list):
-            for step in table["steps"]:
-                if isinstance(step, dict):
-                    yield step, "ref"
-
-
-def _rename_builtin_links(data: Any) -> None:
-    for item, key in _ruleset_links(data):
-        if item.get(key) == LEGACY_DEFAULT:
-            item[key] = DEFAULT.name
-
-
 def _read(data: dict[str, Any]) -> Settings:
-    tables = data.get("rulesets", {})
+    rulesets = BUILTINS.copy()
+    tables = data.pop("rulesets", {})
     if not isinstance(tables, dict):
         raise TypeError("rulesets 应为表。")
-    if not isinstance(data.get("sources", []), list):
-        raise TypeError("sources 应为数组。")
-
-    # Before the rename, a user-defined 通用 never took over the implicit default.
-    rulesets = BUILTINS.copy()
-    if DEFAULT.name not in tables:
-        if LEGACY_DEFAULT in tables:
-            tables[DEFAULT.name] = tables.pop(LEGACY_DEFAULT)
-        _rename_builtin_links(data)
-    elif (
-        LEGACY_DEFAULT in tables
-        or "default" not in data
-        or any(item.get(key) == LEGACY_DEFAULT for item, key in _ruleset_links(data))
-    ):
-        rulesets = {LEGACY_DEFAULT: RuleSet(LEGACY_DEFAULT), DANMAKU.name: DANMAKU}
-        data.setdefault("default", LEGACY_DEFAULT)
-
-    data.pop("rulesets", None)
-    sources = tuple(_source(item) for item in data.pop("sources", []))
     for name, fields in tables.items():
         if not name.strip() or not isinstance(fields, dict) or "name" in fields:
             raise ValueError(f"规则集「{name}」格式不正确。")
-        if (
-            name in (*BUILTINS, LEGACY_DEFAULT)
-            and fields.get("removed") is True
-            and len(fields) == 1
-        ):
-            rulesets.pop(name, None)
+        if name in BUILTINS and fields.get("removed") is True and len(fields) == 1:
+            del rulesets[name]
             continue
         base = BUILTINS.get(name, RuleSet(name))
         for key in ("voice", "rate"):
@@ -200,6 +157,10 @@ def _read(data: dict[str, Any]) -> Settings:
             fields["steps"] = tuple(_step(item) for item in fields["steps"])
         rulesets[name] = replace(base, **fields)
     validate_references(rulesets)
+    entries = data.pop("sources", [])
+    if not isinstance(entries, list):
+        raise TypeError("sources 应为数组。")
+    sources = tuple(_source(item) for item in entries)
     if len({s.name for s in sources}) != len(sources):
         raise ValueError("来源名称不能重复。")
     for source in sources:
@@ -263,15 +224,6 @@ class ConfigStore:
             original = _read(doc.unwrap())
             if original == settings:
                 return
-            if (
-                LEGACY_DEFAULT in settings.rulesets
-                and LEGACY_DEFAULT not in original.rulesets
-            ):
-                # The user explicitly created a separate rule called 默认.
-                tables = doc.setdefault("rulesets", tomlkit.table())
-                if DEFAULT.name not in tables:
-                    _rename_builtin_links(doc)
-                    tables[DEFAULT.name] = tables.pop(LEGACY_DEFAULT, tomlkit.table())
             for key in ("default", "voice", "rate"):
                 value = getattr(settings, key)
                 if value != getattr(original, key):
@@ -282,7 +234,6 @@ class ConfigStore:
                 )
             if settings.sources != original.sources:
                 _write_sources(doc, settings.sources, source_rename)
-            _preserve_builtin_names(doc, settings)
             content = doc.as_string().encode("utf8")
             validated = _read(tomlkit.parse(content).unwrap())
             if validated != settings:
@@ -297,24 +248,6 @@ class ConfigStore:
                     temp.unlink(missing_ok=True)
             self._last = validated
             self._content = content
-
-
-def _preserve_builtin_names(doc: Any, settings: Settings) -> None:
-    tables = doc.get("rulesets", {})
-    if DEFAULT.name not in tables:
-        return
-    if LEGACY_DEFAULT in settings.rulesets:
-        if settings.default != LEGACY_DEFAULT and LEGACY_DEFAULT not in tables:
-            tables[LEGACY_DEFAULT] = tomlkit.table()
-        if settings.default == DEFAULT.name and "default" not in doc:
-            doc["default"] = DEFAULT.name
-        return
-    # A newly edited builtin now has a table. Disambiguate it from an old
-    # custom 通用 and carry over any links to the previously implicit 默认.
-    if LEGACY_DEFAULT not in tables:
-        _rename_builtin_links(doc)
-    if "default" not in doc:
-        doc["default"] = settings.default
 
 
 def _write_sources(
@@ -347,26 +280,16 @@ def _write_sources(
 
 
 def _write_rules(tables: Any, original: Settings, settings: Settings) -> None:
-    def table_name(name: str) -> str:
-        if (
-            name == DEFAULT.name
-            and LEGACY_DEFAULT in tables
-            and DEFAULT.name not in tables
-            and LEGACY_DEFAULT not in settings.rulesets
-        ):
-            return LEGACY_DEFAULT
-        return name
-
     for name in original.rulesets.keys() - settings.rulesets.keys():
-        if name in BUILTINS or name == LEGACY_DEFAULT:
-            tables[table_name(name)] = {"removed": True}
+        if name in BUILTINS:
+            tables[name] = {"removed": True}
         else:
             del tables[name]
     for name, rule in settings.rulesets.items():
         previous = original.rulesets.get(name)
         if rule == previous:
             continue
-        fields = tables.setdefault(table_name(name), tomlkit.table())
+        fields = tables.setdefault(name, tomlkit.table())
         if "removed" in fields:
             del fields["removed"]
         base = previous or BUILTINS.get(name, RuleSet(name))

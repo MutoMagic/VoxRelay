@@ -97,6 +97,8 @@ def test_edit_shared_rule_shows_impact_and_propagates_on_save(
     (tmp_path / "voxrelay.toml").write_text(
         CHAIN
         + """
+[rulesets."旁白"]
+
 [[sources]]
 name = "跟随者"
 [[sources]]
@@ -104,7 +106,7 @@ name = "直播间"
 ruleset = "弹幕"
 [[sources]]
 name = "无关"
-ruleset = "默认"
+ruleset = "旁白"
 """,
         encoding="utf8",
     )

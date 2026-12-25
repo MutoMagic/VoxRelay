@@ -155,7 +155,7 @@ def test_save_guard_external_rule_and_default_changes(client, tmp_path):
         terminal = VoxRelay(app)
         async with terminal.run_test() as pilot:
             await pilot.press("f4", "enter")
-            for external in ('default = "弹幕"', '[rulesets."默认"]\nstrict = true'):
+            for external in ('default = "弹幕"', '[rulesets."通用"]\nstrict = true'):
                 path.write_text(external, encoding="utf8")
                 await pilot.press("ctrl+s")
                 assert path.read_text("utf8") == external
