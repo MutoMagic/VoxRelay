@@ -321,7 +321,8 @@ def test_manage_source_with_mouse(client, config_path):
             dialog = visible(terminal)
             assert "要取消「Readerx」的登记吗？" in dialog
             assert any(
-                "保留" in line and "确认" in line for line in dialog.splitlines()
+                "[ 保留 ]" in line and "[ 确认 ]" in line
+                for line in dialog.splitlines()
             )
             assert "↑↓ 选择" not in dialog and "Enter 确认" not in dialog
             await click("要取消")

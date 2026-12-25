@@ -292,8 +292,8 @@ class UnregisterDialog(ModalScreen[bool]):
             dialog.styles.width = min(62, max(34, question.cell_len + 6))
             yield Static(question)
             with Horizontal():
-                yield Button("保留", id="keep", compact=True)
-                yield Button("确认", id="confirm", compact=True)
+                yield Button(Text("[ 保留 ]"), id="keep", compact=True)
+                yield Button(Text("[ 确认 ]"), id="confirm", compact=True)
 
     def on_click(self, event: events.Click) -> None:
         if event.screen_offset not in self.query_one(".dialog").region:
