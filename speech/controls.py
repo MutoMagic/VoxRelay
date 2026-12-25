@@ -152,7 +152,12 @@ ModalScreen > .dialog {
 }
 .dialog > Static:first-child { text-style: bold; margin-bottom: 1; }
 .dialog > OptionList { height: auto; max-height: 10; border: none; margin-bottom: 1; }
-UnregisterDialog .dialog > OptionList { margin-bottom: 0; }
+UnregisterDialog .dialog > Static { text-align: center; }
+UnregisterDialog Horizontal { height: 1; align: center middle; }
+UnregisterDialog Button { min-width: 8; background: transparent; text-style: bold; }
+UnregisterDialog #confirm { margin-left: 4; color: #ff6257; }
+UnregisterDialog Button:hover { background: $surface-lighten-2; }
+UnregisterDialog Button:focus { text-style: bold reverse; }
 .dialog > Input, .dialog > .rule-actions { margin-bottom: 1; }
 .dialog > .hint { margin-top: 1; }
 CopyDialog .rule-actions { margin-top: 1; }

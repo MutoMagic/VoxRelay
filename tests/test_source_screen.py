@@ -121,7 +121,7 @@ def test_register_rename_restart_and_unregister(
             await pilot.pause()
             assert "Studio [弹幕] " + live in visible(terminal)
             assert "命中 Studio" in visible(terminal)
-            await pilot.press("f3", "f9", "down", "enter", "escape")
+            await pilot.press("f3", "f9", "right", "enter", "escape")
             await asyncio.to_thread(speak)
             await pilot.pause()
             assert "Danmaku [通用] " + text in visible(terminal)
@@ -258,7 +258,7 @@ def test_f9_only_unregisters_from_source_list(client, config_path):
             await pilot.press("down", "enter", "tab", "f9")
             assert "要取消「old」的登记吗？" in visible(terminal)
             assert config_path.read_text("utf8") == original
-            await pilot.press("down", "enter")
+            await pilot.press("right", "enter")
             await pilot.pause()
             assert "sources" not in config_path.read_text("utf8")
             assert "暂无已登记来源" in visible(terminal)
@@ -320,11 +320,13 @@ def test_manage_source_with_mouse(client, config_path):
             await click("取消登记")
             dialog = visible(terminal)
             assert "要取消「Readerx」的登记吗？" in dialog
-            assert "保留" in dialog.split() and "确认" in dialog.split()
+            assert any(
+                "保留" in line and "确认" in line for line in dialog.splitlines()
+            )
             assert "↑↓ 选择" not in dialog and "Enter 确认" not in dialog
             await click("要取消")
             assert terminal.screen.is_modal
-            await pilot.press("down")
+            await pilot.press("right")
             await pilot.click(offset=(1, 1))
             await pilot.pause()
             assert not terminal.screen.is_modal
@@ -482,7 +484,7 @@ def test_reorder_and_unregister_selected_source(client, config_path):
             await pilot.click("#unregister-selected", offset=(4, 0))
             await pilot.pause()
             assert "要取消「Demo2」的登记吗？" in visible(terminal)
-            await pilot.press("down", "enter")
+            await pilot.press("right", "left", "tab", "enter")
             assert names() == ["Demo1", "Other"]
             assert "Demo2" not in visible(terminal)
 
@@ -503,7 +505,7 @@ def test_source_actions_do_not_overwrite_external_changes(client, config_path):
             assert config_path.read_text("utf8") == changed
             await pilot.press("f5", "f9")
             config_path.write_text(original, encoding="utf8")
-            await pilot.press("down", "enter")
+            await pilot.press("right", "enter")
             assert config_path.read_text("utf8") == original
 
     asyncio.run(run())
@@ -586,7 +588,7 @@ def test_recent_requests_follow_current_matches(client, config_path, edge_reques
             assert "ReaderX" in visible(terminal) and "使用的规则集  弹幕" in visible(
                 terminal
             )
-            await pilot.press("f9", "down", "enter", "f6")
+            await pilot.press("f9", "right", "enter", "f6")
             await pilot.pause()
             assert "ReaderX" not in visible(terminal)
             assert visible(terminal).count("未登记") == 3
@@ -638,7 +640,7 @@ def test_request_status_after_removing_overlapping_sources(
                 assert segment.style and segment.style.color
                 assert segment.style.color.name == color
                 if status == "已登记":
-                    await pilot.press("f6", "f9", "down", "enter", "f6")
+                    await pilot.press("f6", "f9", "right", "enter", "f6")
             assert "Enter 登记" in visible(terminal)
 
     asyncio.run(run())

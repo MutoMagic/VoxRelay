@@ -9,7 +9,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import DataTable, Input, OptionList, Select, Static, Tab, Tabs
+from textual.widgets import Button, DataTable, Input, Select, Static, Tab, Tabs
 
 from speech.config import ConfigStore, Settings
 from speech.controls import LIST_NAVIGATION, ManagementScreen, Shortcut
@@ -275,24 +275,32 @@ class SourceSection(Vertical):
 
 
 class UnregisterDialog(ModalScreen[bool]):
-    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
-    AUTO_FOCUS = "OptionList"
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("escape", "app.pop_screen", "返回"),
+        ("left", "focus('#keep')", "保留"),
+        ("right", "focus('#confirm')", "确认"),
+    ]
+    AUTO_FOCUS = "#keep"
 
     def __init__(self, name: str):
         super().__init__()
         self.name_label = name
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
-            yield Static(f"要取消「{self.name_label}」的登记吗？", markup=False)
-            yield OptionList("保留", Text("确认", style="bold #ff6257"))
+        question = Text(f"要取消「{self.name_label}」的登记吗？")
+        with Vertical(classes="dialog") as dialog:
+            dialog.styles.width = min(62, max(34, question.cell_len + 6))
+            yield Static(question)
+            with Horizontal():
+                yield Button("保留", id="keep", compact=True)
+                yield Button("确认", id="confirm", compact=True)
 
     def on_click(self, event: events.Click) -> None:
         if event.screen_offset not in self.query_one(".dialog").region:
             self.dismiss(False)
 
-    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        self.dismiss(event.option_index == 1)
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "confirm")
 
 
 class SourceScreen(ManagementScreen):
