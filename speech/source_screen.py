@@ -189,11 +189,7 @@ class SourcePreview(VerticalScroll, can_focus=False):
         super().__init__(self.body)
 
     def show_source(self, source: Source, default: str) -> None:
-        binding = (
-            f"固定「{source.ruleset}」"
-            if source.ruleset
-            else f"跟随默认（当前为「{default}」）"
-        )
+        binding = source.ruleset or f"跟随默认（当前为「{default}」）"
         conditions = [
             f"{label}  {value}"
             for label, value in (
@@ -232,7 +228,7 @@ class SourceSection(Vertical):
     def __init__(self, registered: bool):
         super().__init__()
         self.registered = registered
-        self.caption = "已登记来源" if registered else "最近请求"
+        self.caption = "已登记" if registered else "最近请求"
         self.tab = Tab(
             self.caption, id="registered-tab" if registered else "recent-tab"
         )
@@ -499,10 +495,7 @@ class SourceEditor(ManagementScreen):
             self.binding = Select(
                 [
                     (Text(f"跟随默认（当前为「{self.settings.default}」）"), ""),
-                    *(
-                        (Text("固定 · " + name), name)
-                        for name in self.settings.rulesets
-                    ),
+                    *((Text(name), name) for name in self.settings.rulesets),
                 ],
                 allow_blank=False,
                 value=self.initial.ruleset or "",

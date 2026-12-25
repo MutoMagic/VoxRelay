@@ -146,7 +146,7 @@ def test_global_navigation_protects_draft_from_preview(client):
         terminal = VoxRelay(app)
         async with terminal.run_test(size=size) as pilot:
             await pilot.press("f4", "enter", "f6", "f9", "甲")
-            assert "草稿预览 · 默认" in visible(terminal)
+            assert "草稿预览 · 通用" in visible(terminal)
             assert "常用音色" not in visible(terminal)
             await pilot.press("ctrl+p", "来", "enter")
             await pilot.pause()

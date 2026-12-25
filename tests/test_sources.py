@@ -88,9 +88,9 @@ def test_binding_survives_restart_then_unregisters(
             ).data
             == b"ID3test audio"
         )
-        assert "[默认] " + TEXT in caplog.text
+        assert "[通用] " + TEXT in caplog.text
 
-    check("[默认] " + TEXT)
+    check("[通用] " + TEXT)
     saved = replace(
         store.load(),
         sources=(Source("直播间", "弹幕", method="GET"), Source("朗读", method="POST")),
@@ -101,7 +101,7 @@ def test_binding_survives_restart_then_unregisters(
     monkeypatch.setitem(client.application.config, "CONFIG_STORE", store)
     check("直播间 [弹幕] " + LIVE[0])
     store.save(replace(saved, sources=()))
-    check("[默认] " + TEXT)
+    check("[通用] " + TEXT)
     assert edge_requests == [RAW, LIVE]
 
 
@@ -115,7 +115,7 @@ def test_switch_default_preserves_fixed_binding_and_order(
         """
 [[sources]]
 name = "fixed" # 固定
-ruleset = "默认"
+ruleset = "通用"
 headers = { X-Device = "A" }
 
 [[sources]]
@@ -139,7 +139,7 @@ method = "GET"
         )
         assert label in caplog.text
 
-    speak("A", "fixed [默认]")
+    speak("A", "fixed [通用]")
     speak("B", "follow [弹幕]")
     store.save(replace(settings, default="弹幕", sources=(follow, fixed)))
     speak("A", "follow [弹幕]")
@@ -165,7 +165,7 @@ def test_custom_header_and_explicit_only_share_ruleset(
         )
     )
     for headers, label in [
-        ({}, "[默认]"),
+        ({}, "[通用]"),
         ({"x-device": "A"}, "device [弹幕]"),
         ({"X-VoxRelay-Source": "manual"}, "manual [弹幕]"),
     ]:

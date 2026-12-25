@@ -143,9 +143,7 @@ def test_copy_only_follows_retained_internal_references(
     async def run() -> None:
         terminal = VoxRelay(app)
         async with terminal.run_test(size=(80, 24)) as pilot:
-            await pilot.press(
-                "f4", "弹", "enter", "f2", "down", "enter", "down", "enter"
-            )
+            await pilot.press("f4", "弹", "enter", "f2", "down", "enter", "enter")
             assert "保留内部引用" in visible(terminal)
             if not keep:
                 await pilot.press("space")
@@ -236,7 +234,7 @@ ruleset="通用"
         async with terminal.run_test() as pilot:
             await pilot.press("f4", "弹", "tab", "delete")
             assert "先更换默认" in visible(terminal)
-            await pilot.press("escape", "escape", "f4", "tab", "down", "down", "delete")
+            await pilot.press("escape", "escape", "f4", "tab", "delete")
             output = visible(terminal)
             assert "离线 · 前往设置" in output
             assert "弹幕 第 2 步 · 前往编辑" in output

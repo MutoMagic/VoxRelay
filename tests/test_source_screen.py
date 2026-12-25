@@ -86,7 +86,7 @@ def test_register_rename_restart_and_unregister(
         async with terminal.run_test(size=(110, 24)) as pilot:
             await asyncio.to_thread(speak)
             await pilot.pause()
-            assert "Danmaku [默认] " + text in visible(terminal)
+            assert "Danmaku [通用] " + text in visible(terminal)
             await pilot.press("f3")
             assert "浏览器扩展 hdhinadi" in visible(terminal)
             await pilot.press("enter")
@@ -95,9 +95,10 @@ def test_register_rename_restart_and_unregister(
             assert "Ctrl+S 保存  Esc 返回" in visible(terminal)
             assert "F9 取消登记" not in visible(terminal)
             assert not terminal.screen.query("PageHelp")
-            await pilot.press(
-                "home", "ctrl+k", *"Studio", "tab", "enter", "end", "enter", "ctrl+s"
-            )
+            await pilot.press("home", "ctrl+k", *"Studio", "tab", "enter")
+            assert "固定" not in visible(terminal)
+            assert "通用" in visible(terminal) and "弹幕" in visible(terminal)
+            await pilot.press("end", "enter", "ctrl+s")
             assert "Studio" in visible(terminal)
             assert "取消登记" not in visible(terminal)
             await pilot.press("f9")
@@ -106,7 +107,7 @@ def test_register_rename_restart_and_unregister(
             await asyncio.to_thread(speak)
             await pilot.pause()
             assert "Studio [弹幕] " + live in visible(terminal)
-            assert visible(terminal).count("浏览器扩展 hdhinadi [默认] " + text) == 2
+            assert visible(terminal).count("浏览器扩展 hdhinadi [通用] " + text) == 2
 
         monkeypatch.setitem(app.extensions, "recent_requests", RecentRequests())
         monkeypatch.setitem(
@@ -125,7 +126,7 @@ def test_register_rename_restart_and_unregister(
             await pilot.press("f3", "f9", "down", "enter", "escape")
             await asyncio.to_thread(speak)
             await pilot.pause()
-            assert "Danmaku [默认] " + text in visible(terminal)
+            assert "Danmaku [通用] " + text in visible(terminal)
 
     asyncio.run(run())
     assert edge_requests == [
@@ -175,7 +176,7 @@ ruleset = "弹幕"
     ]
     monkeypatch.setitem(app.config, "CONFIG_STORE", store)
     client.get("/v1/audio/speech?input=test")
-    assert "first [默认]" in caplog.text
+    assert "first [通用]" in caplog.text
 
 
 def test_query_names_and_add_custom_header(client, edge_requests, caplog, tmp_path):
@@ -220,7 +221,7 @@ def test_query_names_and_add_custom_header(client, edge_requests, caplog, tmp_pa
             "/v1/audio/speech?input=test",
             headers={"User-Agent": "Reader/3.0", "X-Device": device},
         )
-        assert expected + " [默认]" in caplog.text
+        assert expected + " [通用]" in caplog.text
 
 
 def test_rename_preserves_source_table(client, tmp_path):
@@ -303,7 +304,7 @@ def test_manage_source_with_mouse(client, tmp_path):
             assert "来源管理" in visible(terminal)
             await click("Reader", times=2)
             form = visible(terminal)
-            assert "跟随默认（当前为「默认」）" in form
+            assert "跟随默认（当前为「通用」）" in form
             assert not terminal.screen.query("PageHelp")
             assert "Ctrl+S 保存  Esc 返回" in form
             assert "取消登记" not in form
@@ -345,7 +346,7 @@ headers = { X-Device = "A" }
 
 [[sources]]
 name = "manual"
-ruleset = "默认"
+ruleset = "通用"
 """
     path.write_text(original, encoding="utf8")
     client.get(
@@ -364,9 +365,9 @@ ruleset = "默认"
                 output = visible(terminal)
                 lines = output.splitlines()
                 assert not lines[0].strip() and lines[1].strip() == "来源管理"
-                tabs = next(line for line in lines if "已登记来源" in line)
+                tabs = next(line for line in lines if "切换标签" in line)
                 assert tabs.split() == [
-                    "已登记来源",
+                    "已登记",
                     "2",
                     "最近请求",
                     "1",
@@ -374,7 +375,7 @@ ruleset = "默认"
                     "切换标签",
                 ]
                 assert "来源名称" not in output and "Studio" not in output
-                assert "跟随默认（当前为「默认」）" in output
+                assert "跟随默认（当前为「通用」）" in output
                 assert (
                     "请求方式  POST" in output
                     and "Origin  https://live.example.com" in output
@@ -388,7 +389,7 @@ ruleset = "默认"
                 assert "F9 取消登记" in visible(terminal)
                 await pilot.press("down")
                 await pilot.pause()
-                assert "固定「默认」" in visible(terminal)
+                assert "使用的规则集  通用" in visible(terminal)
                 assert "仅按 X-VoxRelay-Source 名称匹配" in visible(terminal)
                 assert "Origin" not in visible(terminal)
                 await pilot.press("up", "f6")
@@ -421,9 +422,7 @@ ruleset = "默认"
                 await pilot.press("f6")
                 await pilot.pause()
             await pilot.press(*"readapp")
-            assert "已登记来源 1" in visible(terminal) and "manual" not in visible(
-                terminal
-            )
+            assert "已登记 1" in visible(terminal) and "manual" not in visible(terminal)
             await pilot.click("#recent-tab")
             await pilot.pause()
             await pilot.press(*"needle")
@@ -511,7 +510,7 @@ def test_empty_sources_and_unmatched_filter(client, edge_requests):
         terminal = VoxRelay(app)
         async with terminal.run_test(size=size) as pilot:
             await pilot.press("f3")
-            assert "已登记来源 0" in visible(terminal)
+            assert "已登记 0" in visible(terminal)
             assert "最近请求 0" in visible(terminal)
             assert "暂无已登记来源" in visible(terminal)
             assert "请求时间" not in visible(terminal)
@@ -581,7 +580,7 @@ def test_recent_requests_follow_current_matches(client, tmp_path, edge_requests)
             assert "Enter 打开" in visible(terminal)
             await pilot.press("f6")
             await pilot.pause()
-            assert "ReaderX" in visible(terminal) and "固定「弹幕」" in visible(
+            assert "ReaderX" in visible(terminal) and "使用的规则集  弹幕" in visible(
                 terminal
             )
             await pilot.press("f9", "down", "enter", "f6")
@@ -597,7 +596,7 @@ def test_recent_requests_follow_current_matches(client, tmp_path, edge_requests)
             assert "未登记" not in visible(terminal)
             await pilot.press("f6")
             await pilot.pause()
-            assert "已登记来源 1" in visible(terminal) and "Reader" in visible(terminal)
+            assert "已登记 1" in visible(terminal) and "Reader" in visible(terminal)
             await pilot.press("enter")
             assert "来源设置" in visible(terminal)
 

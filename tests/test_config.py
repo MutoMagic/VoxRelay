@@ -9,6 +9,65 @@ from speech.config import ConfigStore
 MESSAGE = "弹幕：  欢迎来到 C++ 直播间！"
 
 
+@pytest.mark.parametrize("customized", [False, True])
+def test_legacy_builtin_keeps_bindings_and_references(tmp_path: Path, customized: bool):
+    path = tmp_path / "voxrelay.toml"
+    original = """default = "默认" # 当前
+[[sources]]
+name = "默认"
+ruleset = "默认" # 绑定
+[rulesets."直播"]
+steps = [{ref = "默认"}, {old = "默认", new = "原样"}]
+"""
+    if customized:
+        original += '[rulesets."默认"]\nrate = "+5%" # 语速\n'
+    path.write_text(original, encoding="utf8")
+    store = ConfigStore(path)
+    settings = store.load()
+    assert settings.default == settings.sources[0].ruleset == "通用"
+    assert settings.sources[0].name == "默认"
+    assert settings.rulesets["直播"].references == {"通用"}
+    assert settings.prepare(settings.rulesets["直播"], "默认")[0] == "原样"
+    store.save(settings)
+    assert path.read_text("utf8") == original
+    settings.rulesets["通用"] = replace(settings.rulesets["通用"], strict=True)
+    store.save(settings)
+    assert ConfigStore(path).load() == settings
+    assert "# 绑定" in path.read_text("utf8")
+    if customized:
+        assert "# 语速" in path.read_text("utf8")
+
+
+def test_custom_general_does_not_take_over_implicit_default(tmp_path: Path):
+    path = tmp_path / "voxrelay.toml"
+    path.write_text('[rulesets."通用"]\nrate = "+30%" # 自定义\n', encoding="utf8")
+    store = ConfigStore(path)
+    settings = store.load()
+    assert settings.rulesets[settings.default].rate is None
+    assert settings.rulesets["通用"].rate == "+30%"
+    updated = replace(settings, default="弹幕")
+    store.save(updated)
+    assert ConfigStore(path).load() == updated
+    assert "# 自定义" in path.read_text("utf8")
+
+
+def test_new_rule_named_like_old_builtin_is_independent(tmp_path: Path):
+    from speech.rules import RuleSet
+
+    path = tmp_path / "voxrelay.toml"
+    path.write_text(
+        '[[sources]]\nname="Reader"\nruleset="默认"\n[rulesets."默认"]\nstrict=true # 保留\n',
+        encoding="utf8",
+    )
+    store = ConfigStore(path)
+    settings = store.load()
+    settings.rulesets["默认"] = RuleSet("默认", rate="+30%")
+    store.save(settings)
+    assert ConfigStore(path).load() == settings
+    assert settings.sources[0].ruleset == settings.default == "通用"
+    assert "# 保留" in path.read_text("utf8")
+
+
 def speak(client: FlaskClient) -> None:
     assert (
         client.get("/v1/audio/speech", query_string={"input": MESSAGE}).status_code

@@ -37,7 +37,7 @@ def test_one_plain_record_per_speech_even_on_cache_hit(
             assert len(lines) == 2
             for line in lines:
                 assert re.search(
-                    r"\d\d:\d\d:\d\d INFO .*Danmaku.*默认.*\[red\]弹幕：  C\+\+", line
+                    r"\d\d:\d\d:\d\d INFO .*Danmaku.*通用.*\[red\]弹幕：  C\+\+", line
                 )
 
     asyncio.run(run())

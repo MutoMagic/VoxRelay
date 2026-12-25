@@ -50,7 +50,7 @@ class RuleSet:
         return {step.target for step in self.steps if isinstance(step, Reference)}
 
 
-DEFAULT = RuleSet("默认")
+DEFAULT = RuleSet("通用")
 DANMAKU = RuleSet(
     "弹幕",
     steps=(
