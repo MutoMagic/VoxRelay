@@ -21,9 +21,8 @@ FONT = "Microsoft YaHei UI" if sys.platform == "win32" else "sans-serif"
 PIN, PINNED = ("\ue840", "\ue842") if sys.platform == "win32" else ("置顶", "已置顶")
 
 CONFIRM = {
-    "clear_sources": "清空开发环境中的所有已登记来源？\n规则集和最近请求会保留。",
-    "clear_rules": "清空自定义规则集并恢复内置规则集？\n默认规则集将恢复为「通用」，绑定自定义规则集的来源将改为跟随默认。",
-    "reset": "将开发环境恢复到首次启动的状态？\n\n将停止连续生成，清空最近请求，并删除 .dev/config/settings.toml 中的来源、规则集和其他自定义设置。\n\n正式配置和其他文件不会受影响。",
+    "clear_rules": "清空自定义规则集并恢复内置规则集？\n\n默认规则集将恢复为「通用」，绑定自定义规则集的来源将改为跟随默认。",
+    "reset": "重置所有开发数据？\n\n将清空最近请求，并将开发配置恢复至初始状态。",
 }
 
 
@@ -291,7 +290,8 @@ class Panel:
             self.symbol(row, glyph)
             self.label(row, label)
             self.counter(row, i)
-            self.button(row, "清空", partial(self.confirm, "clear_" + command)).pack(
+            clear = self.send if command == "sources" else self.confirm
+            self.button(row, "清空", partial(clear, "clear_" + command)).pack(
                 side="right"
             )
             ttk.Button(
