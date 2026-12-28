@@ -13,17 +13,23 @@ from speech.routes.openai_compat import openai_compat
 from speech.sources import RecentRequests
 from speech.terminal import VoxRelay
 
-app = Flask(__name__)
-app.config["CORS_ALLOWED_ORIGINS"] = (
-    "chrome-extension://hdhinadidafjejdhmfkjgnolgimiaplp",
-)
-app.extensions["recent_requests"] = RecentRequests()
-app.config["CONFIG_STORE"] = ConfigStore(
-    Path(app.root_path) / "config" / "settings.toml", app.logger
-)
-cast(DefaultJSONProvider, app.json).ensure_ascii = False
-app.logger.setLevel(logging.INFO)
-app.register_blueprint(openai_compat)
+
+def create_app(data_root: Path) -> Flask:
+    api = Flask(__name__)
+    api.config["CORS_ALLOWED_ORIGINS"] = (
+        "chrome-extension://hdhinadidafjejdhmfkjgnolgimiaplp",
+    )
+    api.extensions["recent_requests"] = RecentRequests()
+    api.config["CONFIG_STORE"] = ConfigStore(
+        data_root / "config" / "settings.toml", api.logger
+    )
+    cast(DefaultJSONProvider, api.json).ensure_ascii = False
+    api.logger.setLevel(logging.INFO)
+    api.register_blueprint(openai_compat)
+    return api
+
+
+app = create_app(Path(__file__).resolve().parent)
 
 
 class RequestHandler(WSGIRequestHandler):
@@ -32,18 +38,18 @@ class RequestHandler(WSGIRequestHandler):
         pass
 
 
-def main() -> None:
+def main(api: Flask = app, terminal: type[VoxRelay] = VoxRelay) -> None:
     parser = argparse.ArgumentParser(description="VoxRelay 语音中转")
     parser.add_argument("--debug", action="store_true", help="显示请求和合成参数")
     parser.add_argument("--no-color", action="store_true", help="关闭日志着色")
     args = parser.parse_args()
     with make_server(
-        "127.0.0.1", 1234, app, threaded=True, request_handler=RequestHandler
+        "127.0.0.1", 1234, api, threaded=True, request_handler=RequestHandler
     ) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            VoxRelay(app, debug=args.debug, color=not args.no_color).run()
+            terminal(api, debug=args.debug, color=not args.no_color).run()
         finally:
             server.shutdown()
             thread.join()

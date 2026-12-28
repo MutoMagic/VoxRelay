@@ -110,8 +110,10 @@ def client_name(origin: str | None, product: str | None, number: int) -> str:
 
 
 class RecentRequests:
+    LIMIT = 20
+
     def __init__(self) -> None:
-        self._entries: deque[RecentRequest] = deque(maxlen=20)
+        self._entries: deque[RecentRequest] = deque(maxlen=self.LIMIT)
         self._lock = Lock()
         self._number = 0
 
@@ -151,3 +153,8 @@ class RecentRequests:
     def snapshot(self) -> tuple[RecentRequest, ...]:
         with self._lock:
             return tuple(self._entries)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self._number = 0

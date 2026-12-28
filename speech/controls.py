@@ -183,6 +183,13 @@ ModalScreen Input > .input--placeholder { color: $text-muted; }
 """
 
 
+PAGE_ACTIONS = (
+    ("来源管理", "F3", "sources"),
+    ("规则集管理", "F4", "rules"),
+    ("控制台", "", "console"),
+)
+
+
 class ActionPanel(ModalScreen[str]):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "关闭"),
@@ -247,11 +254,12 @@ class ActionPanel(ModalScreen[str]):
         width = self.options.size.width
         items: list[Option] = []
         group = ""
-        for name, key, action in self.entries:
+        for entry in self.entries:
+            name, key, action = entry
             if query not in f"{name} {key}".casefold():
                 continue
             if not self.local and not query:
-                section = "程序" if action == "quit" else "页面"
+                section = "页面" if entry in PAGE_ACTIONS else "程序"
                 if section != group:
                     group = section
                     items.append(
@@ -261,7 +269,7 @@ class ActionPanel(ModalScreen[str]):
                         )
                     )
                     self.rows.append(("", "", ""))
-            self.rows.append((name, key, action))
+            self.rows.append(entry)
             label = (
                 set_cell_size(name, max(1, width - 1 - cell_len(key)))
                 if width
@@ -296,14 +304,13 @@ class ActionPanel(ModalScreen[str]):
         self.dismiss(self.rows[event.option_index][2])
 
 
-def show_panel(app: App) -> None:
+def show_panel(app: App, *program_actions: tuple[str, str, str]) -> None:
     screen = app.screen
     if screen.is_modal:
         return
     entries = [
-        ("来源管理", "F3", "sources"),
-        ("规则集管理", "F4", "rules"),
-        ("控制台", "", "console"),
+        *PAGE_ACTIONS,
+        *program_actions,
         ("退出程序", "Ctrl+Q", "quit"),
     ]
 
