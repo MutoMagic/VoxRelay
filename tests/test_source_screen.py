@@ -5,7 +5,7 @@ from flask.testing import FlaskClient
 from rich.cells import cell_len
 from terminal_helpers import visible
 from textual.events import MouseScrollDown
-from textual.widgets import DataTable, Input
+from textual.widgets import Button, DataTable, Input
 
 from app import app
 from speech.terminal import VoxRelay
@@ -91,14 +91,41 @@ def test_register_rename_restart_and_unregister(
             assert "浏览器扩展 hdhinadi" in visible(terminal)
             await pilot.press("enter")
             assert "Danmaku" in visible(terminal)
-            assert "登记为来源" in visible(terminal)
+            assert "来源设置  未登记" in visible(terminal)
             assert "Ctrl+S 保存  Esc 返回" in visible(terminal)
+            assert "未保存" not in visible(terminal)
+            await pilot.press("escape")
+            assert "来源管理" in visible(terminal)
+            await pilot.press("enter", "end", "x", "escape")
+            assert "离开前要保存修改吗？" in visible(terminal)
+            assert terminal.focused is terminal.screen.query_one("#save")
+            buttons = terminal.screen.query(Button)
+            assert [str(button.label) for button in buttons] == [
+                "[ 保存 ]",
+                "[ 不保存 ]",
+                "[ 取消 ]",
+            ]
+            assert buttons[0].region.y == buttons[1].region.y == buttons[2].region.y
+            assert "[ 保存 ]  [ 不保存 ]  [ 取消 ]" in visible(terminal)
+            assert "来源设置" in visible(terminal)
+            await pilot.press("left", "enter")
+            assert "来源设置  未保存" in visible(terminal)
+            await pilot.press("escape", "right", "escape")
+            assert "来源设置  未保存" in visible(terminal)
+            await pilot.press("escape")
+            await pilot.click(offset=(0, 0))
+            await pilot.pause()
+            assert "来源设置  未保存" in visible(terminal)
+            await pilot.press("backspace")
+            assert "来源设置  未登记" in visible(terminal)
             assert "F9 取消登记" not in visible(terminal)
             assert not terminal.screen.query("PageHelp")
             await pilot.press("home", "ctrl+k", *"Studio", "tab", "enter")
             assert "固定" not in visible(terminal)
             assert "通用" in visible(terminal) and "弹幕" in visible(terminal)
             await pilot.press("end", "enter", "ctrl+s")
+            assert "Ctrl+S 保存" in visible(terminal)
+            assert "未登记" not in visible(terminal)
             assert "Studio" in visible(terminal)
             assert "取消登记" not in visible(terminal)
             await pilot.press("f9")
@@ -154,12 +181,12 @@ ruleset = "弹幕"
         async with terminal.run_test(size=(80, 20)) as pilot:
             await pilot.press("f3", *"second", "enter", "tab", "tab")
             await pilot.press("home", "ctrl+k", *"GET", "escape")
-            assert "放弃修改" in visible(terminal)
-            await pilot.press("enter", "escape", "down", "down", "enter")
+            assert "不保存" in visible(terminal)
+            await pilot.press("escape", "escape", "enter")
             assert "来源管理" in visible(terminal)
             await pilot.press("enter", "end", "x", "backspace", "escape")
             assert "来源管理" in visible(terminal)
-            await pilot.press("enter", "end", "x", "escape", "down", "enter")
+            await pilot.press("enter", "end", "x", "escape", "right", "enter")
             assert "secondx" not in visible(terminal)
 
     asyncio.run(run())
@@ -254,8 +281,8 @@ def test_f9_only_unregisters_from_source_list(client, config_path):
             assert "未保存" in visible(terminal)
             assert not terminal.screen.is_modal
             await pilot.press("escape")
-            assert "放弃修改" in visible(terminal)
-            await pilot.press("down", "enter", "tab", "f9")
+            assert "不保存" in visible(terminal)
+            await pilot.press("right", "enter", "tab", "f9")
             assert "要取消「old」的登记吗？" in visible(terminal)
             assert config_path.read_text("utf8") == original
             await pilot.press("right", "enter")
@@ -301,7 +328,7 @@ def test_manage_source_with_mouse(client, config_path):
             assert "Ctrl+S 保存  Esc 返回" in form
             assert "取消登记" not in form
             assert "顺序" not in form
-            assert "请求方式 GET / POST" in form
+            assert "请求方式" in form and "其他请求头" in form
             assert (
                 form.index("来源名称")
                 < form.index("使用的规则集")
@@ -320,10 +347,12 @@ def test_manage_source_with_mouse(client, config_path):
             await click("取消登记")
             dialog = visible(terminal)
             assert "要取消「Readerx」的登记吗？" in dialog
-            assert any(
-                "[ 保留 ]" in line and "[ 确认 ]" in line
-                for line in dialog.splitlines()
-            )
+            assert "[ 保留 ]  [ 确认 ]" in dialog
+            keep = terminal.screen.query_one("#keep").region
+            confirm = terminal.screen.query_one("#confirm").region
+            assert abs(keep.x + confirm.right - size[0]) <= 1
+            assert terminal.focused is terminal.screen.query_one("#keep")
+            assert terminal.screen.query_one(".dialog").border_title == "取消登记"
             assert "↑↓ 选择" not in dialog and "Enter 确认" not in dialog
             await click("要取消")
             assert terminal.screen.is_modal
@@ -453,7 +482,7 @@ ruleset = "通用"
             )
             await pilot.click("#open-source")
             await pilot.pause()
-            assert "登记为来源" in visible(terminal)
+            assert "来源设置  未登记" in visible(terminal)
 
     asyncio.run(run())
 
@@ -595,7 +624,7 @@ def test_recent_requests_follow_current_matches(client, config_path, edge_reques
             assert visible(terminal).count("未登记") == 3
             assert "Enter 登记" in visible(terminal)
             await pilot.press("enter")
-            assert "登记为来源" in visible(terminal)
+            assert "来源设置  未登记" in visible(terminal)
             await pilot.press("ctrl+s", "escape")
             assert "Enter 打开" in visible(terminal)
             assert visible(terminal).count("弹幕：  原文") == 3
@@ -708,7 +737,7 @@ def test_source_tabs_preserve_cursor_scroll_and_filters(
             assert "来源管理" in visible(terminal)
             await pilot.double_click(history, offset=(36, 2))
             await pilot.pause()
-            assert "登记为来源" in visible(terminal)
+            assert "来源设置  未登记" in visible(terminal)
             assert terminal.screen.query_one(Input).value == name
 
     for size in ((80, 24), (120, 30)):

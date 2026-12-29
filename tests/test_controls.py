@@ -150,7 +150,7 @@ def test_global_navigation_protects_draft_from_preview(client):
             assert "常用音色" not in visible(terminal)
             await pilot.press("ctrl+p", "来", "enter")
             await pilot.pause()
-            assert "尚有修改未保存" in visible(terminal)
+            assert "离开前要保存修改吗？" in visible(terminal)
             panel = terminal.screen.query_one(".dialog")
             assert abs(panel.region.y * 2 + panel.region.height - size[1]) <= 1
             assert terminal.screen.styles.background.a >= 0.9
@@ -161,12 +161,12 @@ def test_global_navigation_protects_draft_from_preview(client):
             assert terminal.screen.query_one(Input).value == "甲"
             await pilot.press("ctrl+p", "退", "ctrl+q")
             await pilot.pause()
-            assert "尚有修改未保存" in visible(terminal)
+            assert "离开前要保存修改吗？" in visible(terminal)
             await pilot.press("f3")
-            assert "尚有修改未保存" in visible(terminal)
+            assert "离开前要保存修改吗？" in visible(terminal)
             await pilot.press("escape")
             assert terminal.screen.query_one(Input).value == "甲"
-            await pilot.press("ctrl+p", "规", "f3", "down", "enter")
+            await pilot.press("ctrl+p", "规", "f3", "right", "enter")
             await pilot.pause()
             assert "最近请求" in visible(terminal)
             assert "Ctrl+P" not in visible(terminal)

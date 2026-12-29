@@ -4,11 +4,12 @@ from typing import ClassVar
 
 import tomlkit
 from rich.text import Text
+from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, HorizontalGroup, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, Input, OptionList, RichLog, Static
+from textual.widgets import Button, Checkbox, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from speech.config import ConfigStore, Settings
@@ -17,6 +18,7 @@ from speech.controls import (
     ActionButton,
     ManagementScreen,
     Shortcut,
+    confirmation_panel,
     key_hints,
     page_title,
 )
@@ -479,17 +481,32 @@ class Impact(ManagementScreen):
 
 
 class LeaveDialog(ModalScreen[str]):
-    AUTO_FOCUS = "OptionList"
-    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "取消")]
+    AUTO_FOCUS = "#save"
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("escape", "app.pop_screen", "取消"),
+        ("left", "app.focus_previous", "上一项"),
+        ("right", "app.focus_next", "下一项"),
+    ]
+
+    def __init__(self, title: str) -> None:
+        super().__init__()
+        self.dialog_title = title
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
-            yield Static("尚有修改未保存")
-            yield OptionList("取消", "放弃修改", "保存")
-            yield Static(key_hints("↑↓ 选择", "Enter 确认", "Esc 取消"), classes="hint")
+        yield confirmation_panel(
+            self.dialog_title,
+            Text("离开前要保存修改吗？"),
+            ("save", "保存"),
+            ("discard", "不保存"),
+            ("cancel", "取消"),
+        )
 
-    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        self.dismiss(("cancel", "discard", "save")[event.option_index])
+    def on_click(self, event: events.Click) -> None:
+        if event.screen_offset not in self.query_one(".dialog").region:
+            self.dismiss("cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id)
 
 
 class DraftPreview(ManagementScreen):
@@ -826,4 +843,4 @@ class RuleEditor(ManagementScreen):
             if choice == "discard" or (choice == "save" and self.action_save()):
                 self.dismiss()
 
-        self.app.push_screen(LeaveDialog(), resume)
+        self.app.push_screen(LeaveDialog("规则集设置"), resume)

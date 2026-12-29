@@ -12,7 +12,12 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Select, Static, Tab, Tabs
 
 from speech.config import ConfigStore, Settings
-from speech.controls import LIST_NAVIGATION, ManagementScreen, Shortcut
+from speech.controls import (
+    LIST_NAVIGATION,
+    ManagementScreen,
+    Shortcut,
+    confirmation_panel,
+)
 from speech.editor import LeaveDialog
 from speech.sources import RecentRequest, Source, match_source
 
@@ -287,13 +292,12 @@ class UnregisterDialog(ModalScreen[bool]):
         self.name_label = name
 
     def compose(self) -> ComposeResult:
-        question = Text(f"要取消「{self.name_label}」的登记吗？")
-        with Vertical(classes="dialog") as dialog:
-            dialog.styles.width = min(62, max(34, question.cell_len + 6))
-            yield Static(question)
-            with Horizontal():
-                yield Button(Text("[ 保留 ]"), id="keep", compact=True)
-                yield Button(Text("[ 确认 ]"), id="confirm", compact=True)
+        yield confirmation_panel(
+            "取消登记",
+            Text(f"要取消「{self.name_label}」的登记吗？"),
+            ("keep", "保留"),
+            ("confirm", "确认"),
+        )
 
     def on_click(self, event: events.Click) -> None:
         if event.screen_offset not in self.query_one(".dialog").region:
@@ -483,7 +487,12 @@ class SourceEditor(ManagementScreen):
     ]
     DEFAULT_CSS = """
     SourceEditor Input, SourceEditor Select { width: 1fr; }
-    SourceEditor .group-label { margin-top: 1; text-style: bold; }
+    SourceEditor .page-title, SourceEditor .group-label { text-style: bold; }
+    SourceEditor .field { height: auto; margin-top: 1; }
+    SourceEditor .field > Static { width: 14; color: $text-muted; }
+    SourceEditor Input, SourceEditor SelectCurrent { padding: 0 1; background: $surface-lighten-1; }
+    SourceEditor Input:focus, SourceEditor Select:focus SelectCurrent { background: $primary 35%; }
+    SourceEditor .group-label { margin-top: 2; }
     """
 
     def __init__(
@@ -499,10 +508,8 @@ class SourceEditor(ManagementScreen):
         self.status = Static(classes="page-title")
         yield self.status
         with VerticalScroll():
-            self.title_input = Input(self.initial.name)
-            self.title_input.border_title = "来源名称"
-            yield self.title_input
-            yield Static("使用的规则集", classes="group-label")
+            self.title_input = Input(self.initial.name, compact=True)
+            yield self.field("来源名称", self.title_input)
             self.binding = Select(
                 [
                     (Text(f"跟随默认（当前为「{self.settings.default}」）"), ""),
@@ -510,31 +517,39 @@ class SourceEditor(ManagementScreen):
                 ],
                 allow_blank=False,
                 value=self.initial.ruleset or "",
+                compact=True,
             )
-            yield self.binding
+            yield self.field("使用的规则集", self.binding)
+            yield Static("匹配条件", classes="group-label")
             yield Static(
-                "匹配条件 · 留空即忽略，全部留空时仅按 X-VoxRelay-Source 名称匹配",
-                classes="group-label",
+                "留空的条件会被忽略。全部留空时，仅按 X-VoxRelay-Source 名称匹配。",
+                classes="hint",
             )
-            self.method = Input(self.initial.method or "")
-            self.method.border_title = "请求方式 GET / POST"
-            yield self.method
-            self.origin = Input(self.initial.origin or "")
-            self.origin.border_title = "Origin"
-            yield self.origin
-            self.product = Input(self.initial.product or "")
-            self.product.border_title = "UA 产品名（不含版本号）"
-            yield self.product
+            self.method = Input(
+                self.initial.method or "", placeholder="GET / POST", compact=True
+            )
+            yield self.field("请求方式", self.method)
+            self.origin = Input(self.initial.origin or "", compact=True)
+            yield self.field("Origin", self.origin)
+            self.product = Input(
+                self.initial.product or "", placeholder="不含版本号", compact=True
+            )
+            yield self.field("UA 产品名", self.product)
             headers = tomlkit.inline_table()
             headers.update(dict(self.initial.headers))
             self.headers_input = Input(
-                headers.as_string() if headers else "", placeholder='{ X-Device = "A" }'
+                headers.as_string() if headers else "",
+                placeholder='TOML 示例  { X-Device = "A" }',
+                compact=True,
             )
-            self.headers_input.border_title = "其他请求头（TOML）"
-            yield self.headers_input
+            yield self.field("其他请求头", self.headers_input)
         with Horizontal(classes="actions"):
             yield Shortcut("Ctrl+S", "保存", "save", id="save-source")
             yield Shortcut("Esc", "返回", "leave", id="leave-source")
+
+    @staticmethod
+    def field(label: str, control: Input | Select) -> Horizontal:
+        return Horizontal(Static(label), control, classes="field")
 
     def has_changes(self) -> bool:
         try:
@@ -543,10 +558,12 @@ class SourceEditor(ManagementScreen):
             return True
 
     def update_status(self) -> None:
-        label = "登记为来源" if not self.original else "来源设置"
-        self.status.update(
-            label + ("  ·  未保存" if not self.original or self.has_changes() else "")
-        )
+        title = Text("来源设置")
+        if self.has_changes():
+            title.append("  未保存", style="yellow")
+        elif self.original is None:
+            title.append("  未登记", style="dim")
+        self.status.update(title)
 
     def on_mount(self) -> None:
         self.update_status()
@@ -610,6 +627,6 @@ class SourceEditor(ManagementScreen):
                 self.dismiss()
 
         if self.has_changes():
-            self.app.push_screen(LeaveDialog(), leave)
+            self.app.push_screen(LeaveDialog("来源设置"), leave)
         else:
             leave("discard")

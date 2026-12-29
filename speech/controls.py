@@ -4,9 +4,9 @@ from rich.cells import cell_len, set_cell_size
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import HorizontalGroup, Vertical
+from textual.containers import Horizontal, HorizontalGroup, Vertical
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Input, OptionList, Static
+from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 LIST_NAVIGATION = (
@@ -127,6 +127,25 @@ class ActionButton(Static):
         await self.screen.run_action(self.action)
 
 
+def confirmation_panel(
+    title: str, question: Text, *choices: tuple[str, str]
+) -> Vertical:
+    buttons = []
+    for name, label in choices:
+        text = Text(f"[ {label} ]")
+        button = Button(text, id=name, compact=True)
+        # Textual reserves two extra cells for auto-sized buttons.
+        button.styles.line_pad = 0
+        button.styles.width = text.cell_len
+        buttons.append(button)
+    panel = Vertical(
+        Static(question), Horizontal(*buttons), classes="dialog confirmation"
+    )
+    panel.border_title = title
+    panel.styles.width = min(62, max(36, question.cell_len + 6))
+    return panel
+
+
 MANAGEMENT_CSS = """
 .hint { color: $text-muted; height: auto; }
 .page-title > Static:first-child { width: 1fr; }
@@ -150,30 +169,33 @@ ModalScreen > .dialog {
     background: $surface; border: round $surface-lighten-2; padding: 1 2;
     overflow-y: auto;
 }
+.dialog.confirmation {
+    border: solid #bbc1c9;
+    border-title-align: center; border-title-color: #ffd866; border-title-style: bold;
+}
+.confirmation Horizontal { height: 1; align: center middle; }
+.confirmation Button { margin-left: 2; min-width: 0; padding: 0; background: transparent; text-style: bold; }
+.confirmation Button:first-child { margin-left: 0; }
+.confirmation #discard, .confirmation #confirm { color: #ff6257; }
+.confirmation Button:hover { background: $surface-lighten-2; }
+.confirmation Button:focus { background: $primary; color: $text; background-tint: transparent; }
+.confirmation #discard:focus, .confirmation #confirm:focus { background: #ff6257; color: $surface; }
 .dialog > Static:first-child { text-style: bold; margin-bottom: 1; }
 .dialog > OptionList { height: auto; max-height: 10; border: none; margin-bottom: 1; }
-UnregisterDialog .dialog > Static { text-align: center; }
-UnregisterDialog Horizontal { height: 1; align: center middle; }
-UnregisterDialog Button { min-width: 8; padding: 0; background: transparent; text-style: bold; }
-UnregisterDialog #confirm { margin-left: 2; color: #ff6257; }
-UnregisterDialog Button:hover { background: $surface-lighten-2; }
-UnregisterDialog Button:focus { background-tint: transparent; }
-UnregisterDialog #keep:focus { background: $primary; color: $text; }
-UnregisterDialog #confirm:focus { background: #ff6257; color: $surface; }
 .dialog > Input, .dialog > .rule-actions { margin-bottom: 1; }
 .dialog > .hint { margin-top: 1; }
 CopyDialog .rule-actions { margin-top: 1; }
 RuleList OptionList, RuleEditor OptionList, SourceEditor OptionList, ModalScreen OptionList { scrollbar-size-vertical: 0; }
 RuleList OptionList:hover, RuleEditor OptionList:hover, SourceEditor OptionList:hover, ModalScreen OptionList:hover { scrollbar-size-vertical: 1; }
 OptionList > .option-list--option-hover { background: $primary 40%; }
-RuleEditor Input, SourceEditor Input, SourceScreen Input, RuleList Input,
-ModalScreen Input, SourceEditor SelectCurrent {
+RuleEditor Input, SourceScreen Input, RuleList Input,
+ModalScreen Input {
     background: $boost;
     border: tall $surface-lighten-2;
     color: $text;
 }
-RuleEditor Input:focus, SourceEditor Input:focus, SourceScreen Input:focus,
-RuleList Input:focus, ModalScreen Input:focus, SourceEditor Select:focus SelectCurrent {
+RuleEditor Input:focus, SourceScreen Input:focus,
+RuleList Input:focus, ModalScreen Input:focus {
     background: $primary 12%;
     border: tall $accent;
 }

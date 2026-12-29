@@ -360,7 +360,8 @@ class VoxRelay(App[None]):
                 self.push_screen(RuleList(self.api.config["CONFIG_STORE"]))
 
         if editor and editor.has_changes():
-            self.push_screen(LeaveDialog(), finish)
+            title = "来源设置" if isinstance(editor, SourceEditor) else "规则集设置"
+            self.push_screen(LeaveDialog(title), finish)
         else:
             finish("discard")
 
