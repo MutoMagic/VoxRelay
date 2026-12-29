@@ -294,7 +294,7 @@ class UnregisterDialog(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         yield confirmation_panel(
             "取消登记",
-            Text(f"要取消「{self.name_label}」的登记吗？"),
+            Text(f"来源「{self.name_label}」的配置将被删除。"),
             ("keep", "保留"),
             ("confirm", "确认"),
         )
