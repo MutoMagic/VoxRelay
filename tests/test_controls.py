@@ -166,7 +166,7 @@ def test_global_navigation_protects_draft_from_preview(client):
             assert "离开前要保存修改吗？" in visible(terminal)
             await pilot.press("escape")
             assert terminal.screen.query_one(Input).value == "甲"
-            await pilot.press("ctrl+p", "规", "f3", "right", "enter")
+            await pilot.press("ctrl+p", "规", "f3", "left", "enter")
             await pilot.pause()
             assert "最近请求" in visible(terminal)
             assert "Ctrl+P" not in visible(terminal)

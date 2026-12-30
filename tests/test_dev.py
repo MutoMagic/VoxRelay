@@ -133,7 +133,7 @@ def test_controls_update_current_screen_and_protect_drafts(tmp_path: Path):
                 terminal.apply_command("reset")
             terminal.apply_command("one")
             assert "未保存" in visible(terminal)
-            await pilot.press("escape", "right", "enter", "f4")
+            await pilot.press("escape", "left", "enter", "f4")
             terminal.apply_command("rules")
             await pilot.pause()
             assert "英文缩写" in visible(terminal)

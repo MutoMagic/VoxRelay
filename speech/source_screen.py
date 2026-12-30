@@ -301,8 +301,8 @@ class SourceSection(Vertical):
 class UnregisterDialog(ModalScreen[bool]):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "返回"),
-        ("left", "focus('#keep')", "保留"),
-        ("right", "focus('#confirm')", "删除"),
+        ("left", "focus('#confirm')", "删除"),
+        ("right", "focus('#keep')", "保留"),
     ]
     AUTO_FOCUS = "#keep"
 
@@ -314,8 +314,8 @@ class UnregisterDialog(ModalScreen[bool]):
         yield confirmation_panel(
             "取消登记",
             Text(f"来源「{self.name_label}」的配置将被删除。"),
-            ("keep", "保留"),
             ("confirm", "删除"),
+            ("keep", "保留"),
         )
 
     def on_click(self, event: events.Click) -> None:

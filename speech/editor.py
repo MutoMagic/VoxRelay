@@ -481,7 +481,7 @@ class Impact(ManagementScreen):
 
 
 class LeaveDialog(ModalScreen[str]):
-    AUTO_FOCUS = "#save"
+    AUTO_FOCUS = "#cancel"
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "取消"),
         ("left", "app.focus_previous", "上一项"),

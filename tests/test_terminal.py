@@ -238,7 +238,7 @@ def test_management_resize_preserves_drafts_and_service(
             await pilot.resize_terminal(80, 24)
             await pilot.pause()
             assert "+16%" in visible(terminal) and "48×12" not in visible(terminal)
-            await pilot.press("escape", "down", "enter", "escape", "z")
+            await pilot.press("escape", "left", "enter", "escape", "z")
             await pilot.pause()
             assert "❯ azb" in visible(terminal)
             assert "INFO" in visible_log(terminal)
