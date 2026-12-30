@@ -425,11 +425,17 @@ ruleset = "通用"
                 ]
                 assert "来源名称" not in output and "Studio" not in output
                 assert "跟随默认（当前为「通用」）" in output
-                assert (
-                    "请求方式  POST" in output
-                    and "Origin  https://live.example.com" in output
-                )
-                assert "User-Agent  ReadApp" in output and "X-Device  A" in output
+                starts = []
+                for label, value in (
+                    ("请求方式", "POST"),
+                    ("Origin", "https://live.example.com"),
+                    ("User-Agent", "ReadApp"),
+                    ("X-Device", "A"),
+                ):
+                    line = next(line for line in lines if label in line)
+                    assert line.split(label)[1].strip().startswith(value)
+                    starts.append(cell_len(line.rsplit(value, 1)[0]))
+                assert len(set(starts)) == 1
                 actions = next(line for line in lines if "F9 取消登记" in line)
                 assert tabs.endswith("F6 切换标签  ")
                 assert actions.endswith("F9 取消登记  ")

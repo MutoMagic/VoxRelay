@@ -123,8 +123,8 @@ class RulePreview(Static):
         rate = rule.rate or f"跟随全局（{self.settings.rate}）"
         lines = [
             rule.name,
-            f"音色  {voice}",
-            f"语速  {rate}",
+            f"音色      {voice}",
+            f"语速      {rate}",
             f"严格模式  {'开启' if rule.strict else '关闭'}",
             "",
             "文本预处理",
@@ -674,6 +674,9 @@ class RuleEditor(ManagementScreen):
         with HorizontalGroup(classes="actions"):
             yield Shortcut("Ctrl+S", "保存", "save", id="save-rule")
             yield Shortcut("Esc", "返回", "leave", id="leave-rule")
+
+    def on_resize(self) -> None:
+        self.set_class(self.app.size.height < 24, "short")
 
     def action_step_help(self) -> None:
         self.app.push_screen(StepHelp())

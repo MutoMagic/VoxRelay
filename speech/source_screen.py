@@ -4,6 +4,7 @@ from typing import ClassVar
 
 import tomlkit
 from flask import Flask
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
@@ -214,7 +215,7 @@ class SourcePreview(VerticalScroll, can_focus=False):
     def show_source(self, source: Source, default: str) -> None:
         binding = source.ruleset or f"跟随默认（当前为「{default}」）"
         conditions = [
-            f"{label}  {value}"
+            (label, value)
             for label, value in (
                 ("请求方式", source.method),
                 ("Origin", source.origin),
@@ -225,7 +226,13 @@ class SourcePreview(VerticalScroll, can_focus=False):
             if value is not None
         ]
         lines = [source.name, f"使用的规则集  {binding}", "", "匹配条件"]
-        lines.extend(conditions or ["无匹配条件"])
+        if conditions:
+            width = min(16, max(cell_len(label) for label, _ in conditions))
+            for label, value in conditions:
+                gap = " " * (2 + max(0, width - cell_len(label)))
+                lines.append(f"{label}{gap}{value}")
+        else:
+            lines.append("无匹配条件")
         text = "\n".join(lines)
         if self.body.content != text:
             self.body.update(text)

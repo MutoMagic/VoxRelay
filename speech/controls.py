@@ -161,9 +161,17 @@ ManagementScreen > .actions Shortcut.danger { color: $error; }
 ManagementScreen > .actions Shortcut:disabled {
     opacity: 50%; color: $text-muted; pointer: default; background: transparent;
 }
-RuleEditor > .actions, ManagementScreen > ActionButton { margin: 0 2 1 2; }
-RuleEditor > #voice-actions, RuleEditor > #steps-title { margin: 1 2 0 2; }
-DraftPreview > Input, DraftPreview > .rule-actions { margin: 0 2 1 2; }
+RuleList > Input, DraftPreview > Input { margin: 1 2; }
+RuleEditor > .page-title, RuleEditor > #steps-title { margin: 1 2; }
+RuleEditor > Input, RuleEditor > StepList { margin: 1 2 0 2; }
+RuleEditor > .actions { margin: 0 2 1 2; }
+RuleEditor .rule-actions .danger { margin-right: 0; }
+RuleEditor.short > .page-title, RuleEditor.short > #steps-title { margin: 1 2 0 2; }
+RuleEditor.short > Input, RuleEditor.short > StepList { margin: 0 2; }
+DraftPreview > ActionButton { margin: 1 2; }
+DraftPreview > RichLog { margin: 1 2 0 2; padding: 0 1; }
+RuleEditor > #voice-actions { margin: 1 2 0 2; }
+DraftPreview > .rule-actions { margin: 0 2 1 2; }
 ModalScreen { padding: 0; align: center middle; background: $background 94%; }
 ModalScreen > .dialog {
     width: 62; max-width: 96%; height: auto; max-height: 96%;
