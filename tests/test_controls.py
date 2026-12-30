@@ -193,7 +193,7 @@ def test_source_footer_opens_selected_source(client, config_path):
             await pilot.pause()
             await pilot.click("#open-source", offset=(6, 0))
             await pilot.pause()
-            assert terminal.screen.query_one(Input).value == "Second"
+            assert terminal.screen.query_one("#source-name", Input).value == "Second"
             await pilot.press("escape")
             await pilot.click("#leave-sources", offset=(1, 0))
             await pilot.pause()

@@ -15,6 +15,7 @@ from textual.widgets import (
     Button,
     DataTable,
     Input,
+    OptionList,
     Select,
     SelectionList,
     Static,
@@ -569,6 +570,26 @@ class UserAgentHelp(ModalScreen[None]):
                 yield Shortcut("Esc", "返回", "app.pop_screen", id="close-help")
 
 
+class SourceForm(VerticalScroll):
+    def on_resize(self) -> None:
+        if isinstance(self.screen.focused, TextArea):
+            self.scroll_end(animate=False, immediate=True)
+
+
+class SourceField(Horizontal):
+    def __init__(self, label: str, control: Input | Select) -> None:
+        self.label = Static(label)
+        self.control = control
+        super().__init__(self.label, control, classes="field")
+
+    def on_click(self, event: events.Click) -> None:
+        # Let native clicks position the caret or select an open menu item.
+        if event.widget is self or event.widget is self.label:
+            self.control.focus()
+            if isinstance(self.control, Select):
+                self.control.action_show_overlay()
+
+
 class SourceEditor(ManagementScreen):
     AUTO_FOCUS = "Input"
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -578,25 +599,48 @@ class SourceEditor(ManagementScreen):
         ("f2", "pick_headers", "从本次请求选取"),
     ]
     DEFAULT_CSS = """
-    SourceEditor > VerticalScroll { scrollbar-size-vertical: 1; }
-    SourceEditor .page-title, SourceEditor .group-label { text-style: bold; padding-left: 1; }
-    SourceEditor .group-label { height: 1; margin-top: 1; }
+    SourceEditor > VerticalScroll { scrollbar-size-vertical: 1; scrollbar-gutter: stable; }
+    SourceEditor .form-body { height: auto; min-height: 100%; margin-right: 2; }
+    SourceEditor .page-title, SourceEditor .group-label { text-style: bold; }
+    SourceEditor .group-label { height: 1; margin: 1 0; }
     SourceEditor .group-label Static { width: 1fr; }
-    SourceEditor .group-label Shortcut { width: auto; text-style: none; margin-right: 1; }
-    SourceEditor .field { height: 3; padding: 1 1; background: #26282b; }
+    SourceEditor .group-label Shortcut { width: auto; text-style: none; }
+    SourceEditor .pair { height: auto; layout: vertical; }
+    SourceEditor .field { height: 3; padding: 1 2; background: #26282b; }
     SourceEditor .field:even { background: #202225; }
-    SourceEditor .field > Static { width: 15; color: $text-muted; }
-    SourceEditor .field:focus-within, SourceEditor TextArea:focus {
-        background: #143d59; border-left: outer #70c8ff; padding: 1 1 1 0;
+    SourceEditor .pair .field:last-child, SourceEditor .single { margin-top: 1; }
+    SourceEditor .field > Static { width: 14; color: $text-muted; }
+    SourceEditor .field:focus-within {
+        background: #143d59; border-left: outer #70c8ff; padding: 1 2 1 1;
     }
     SourceEditor .field:focus-within > Static { color: $text; text-style: bold; }
     SourceEditor Input, SourceEditor Select { width: 1fr; }
     SourceEditor Input, SourceEditor Input:focus, SourceEditor SelectCurrent,
     SourceEditor Select:focus SelectCurrent { padding: 0; background: transparent; }
-    SourceEditor TextArea { width: 1fr; height: 4; padding: 0 1; background: #26282b; }
-    SourceEditor TextArea:focus { border-left: outer #70c8ff !important; padding: 0 1 0 0; }
-    SourceEditor > Horizontal.actions { padding: 0 1; }
-    SourceEditor > .actions #source-help { dock: right; margin-right: 0; }
+    SourceEditor Select SelectOverlay, SourceEditor Select SelectOverlay:focus {
+        offset: -2 1; background: #ffffff; color: #202225; background-tint: transparent;
+        border: none; padding: 1; max-height: 11; scrollbar-size-vertical: 1;
+    }
+    SourceEditor Select SelectOverlay > .option-list--option { padding: 0 1 !important; }
+    SourceEditor Select SelectOverlay:focus > .option-list--option-highlighted {
+        background: #0078d4; color: #ffffff; text-style: bold;
+    }
+    SourceEditor Select SelectOverlay > .option-list--option-hover {
+        background: #dceeff; color: #202225;
+    }
+    SourceEditor TextArea { width: 1fr; height: 1fr; min-height: 7; padding: 1 2; background: #26282b; }
+    SourceEditor TextArea:focus {
+        background: #143d59; border-left: outer #70c8ff !important; padding: 1 2 1 1;
+    }
+    SourceEditor > .actions #source-help { dock: right; }
+    SourceEditor.short TextArea { min-height: 5; }
+    SourceEditor.short Select SelectOverlay:focus { padding: 0 1; max-height: 3; }
+    SourceEditor.wide > .page-title { padding: 0 6; }
+    SourceEditor.wide .pair { layout: horizontal; }
+    SourceEditor.wide .pair .field:first-child { width: 47fr; margin-right: 3; }
+    SourceEditor.wide .pair .field:last-child { width: 54fr; margin-top: 0; }
+    SourceEditor.wide .field > Static { width: 12; }
+    SourceEditor.wide .pair .field:last-child > Static { width: 14; }
     """
 
     def __init__(
@@ -617,33 +661,37 @@ class SourceEditor(ManagementScreen):
     def compose(self) -> ComposeResult:
         self.status = Static(classes="page-title")
         yield self.status
-        with VerticalScroll():
-            self.title_input = Input(self.initial.name, compact=True)
-            yield self.field("来源名称", self.title_input)
-            self.binding = Select(
-                [
-                    (Text(f"跟随默认（当前为「{self.settings.default}」）"), ""),
-                    *((Text(name), name) for name in self.settings.rulesets),
-                ],
-                allow_blank=False,
-                value=self.initial.ruleset or "",
-                compact=True,
-            )
-            yield self.field("使用的规则集", self.binding)
+        with SourceForm(), Vertical(classes="form-body"):
+            with Vertical(classes="pair"):
+                self.title_input = Input(
+                    self.initial.name, compact=True, id="source-name"
+                )
+                yield SourceField("来源名称", self.title_input)
+                self.binding = Select(
+                    [
+                        (Text(f"跟随默认（当前为「{self.settings.default}」）"), ""),
+                        *((Text(name), name) for name in self.settings.rulesets),
+                    ],
+                    allow_blank=False,
+                    value=self.initial.ruleset or "",
+                    compact=True,
+                )
+                yield SourceField("使用的规则集", self.binding)
             yield Static("匹配条件", classes="group-label")
-            self.method = Select(
-                [("GET", "GET"), ("POST", "POST"), ("不限", "")],
-                allow_blank=False,
-                value=self.initial.method or "",
-                compact=True,
-            )
-            yield self.field("请求方式", self.method)
-            self.origin = Input(self.initial.origin or "", compact=True)
-            yield self.field("Origin", self.origin)
+            with Vertical(classes="pair"):
+                self.method = Select(
+                    [("GET", "GET"), ("POST", "POST"), ("不限", "")],
+                    allow_blank=False,
+                    value=self.initial.method or "",
+                    compact=True,
+                )
+                yield SourceField("请求方式", self.method)
+                self.origin = Input(self.initial.origin or "", compact=True)
+                yield SourceField("Origin", self.origin)
             self.user_agent = Input(self.initial.user_agent or "", compact=True)
-            yield self.field("User-Agent", self.user_agent)
+            yield SourceField("User-Agent", self.user_agent).add_class("single")
             self.query_source = Input(self.initial._source or "", compact=True)
-            yield self.field("_source", self.query_source)
+            yield SourceField("_source", self.query_source).add_class("single")
             self.headers_input = TextArea(
                 "\n".join(f"{k}: {v}" for k, v in self.initial.headers),
                 compact=True,
@@ -665,8 +713,27 @@ class SourceEditor(ManagementScreen):
         parent = event.widget.parent
         if isinstance(parent, Horizontal) and parent.has_class("field"):
             parent.scroll_visible(animate=False)
+        elif isinstance(parent, Select) and isinstance(event.widget, OptionList):
+            self.fit_menu(event.widget)
         elif event.widget is self.headers_input:
             self.headers_input.scroll_visible(animate=False)
+
+    def fit_menu(self, menu: OptionList) -> None:
+        compact = self.has_class("short")
+        # Textual measures option hit areas from the prompt, excluding CSS padding.
+        for index, option in enumerate(menu.options):
+            current = str(option.prompt)
+            label = current.strip("\n")
+            prompt = label if compact else f"\n{label}\n"
+            if current != prompt:
+                menu.replace_option_prompt_at_index(index, Text(prompt))
+        menu.scroll_to_highlight()
+        form = self.query_one(VerticalScroll)
+        assert isinstance(menu.parent, Select)
+        menu_top = menu.parent.region.bottom + 1
+        overflow = menu_top + (3 if compact else 11) - form.region.bottom
+        if overflow > 0:
+            form.scroll_relative(y=overflow, animate=False)
 
     def action_ua_help(self) -> None:
         self.app.push_screen(UserAgentHelp())
@@ -696,9 +763,13 @@ class SourceEditor(ManagementScreen):
 
         self.app.push_screen(HeaderPicker(self.recent), fill)
 
-    @staticmethod
-    def field(label: str, control: Input | Select) -> Horizontal:
-        return Horizontal(Static(label), control, classes="field")
+    def on_resize(self) -> None:
+        self.set_class(self.app.size.width >= 100, "wide")
+        self.set_class(self.app.size.height < 20, "short")
+        if isinstance(self.focused, OptionList):
+            self.call_after_refresh(self.fit_menu, self.focused)
+        elif self.focused is not None:
+            self.call_after_refresh(self.focused.scroll_visible, animate=False)
 
     def has_changes(self) -> bool:
         try:

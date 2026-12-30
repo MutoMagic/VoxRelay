@@ -153,8 +153,13 @@ ManagementScreen > * { margin: 0 2; }
 ManagementScreen > .page-title { margin: 1 2 0 2; }
 SourceScreen > #source-tabs { margin: 1 2 0 2; }
 ManagementScreen > .actions { height: 1; margin: 1 2; }
-SourceEditor > .actions { margin: 1 2 0 2; }
+SourceEditor > .actions { margin: 1 2 0 2; height: 2; border-top: solid #36393e; }
+SourceEditor.wide > VerticalScroll { margin: 1 8 0 8; }
+SourceEditor.wide > .actions { margin: 1 8; }
+SourceEditor > VerticalScroll { margin: 1 2 0 2; }
+SourceEditor.short > .actions, SourceEditor.short > VerticalScroll { margin: 0 2; }
 ManagementScreen > .actions Shortcut { margin-right: 2; }
+SourceEditor > .actions #source-help { margin-right: 3; }
 ManagementScreen > .actions Shortcut.danger,
 SourceScreen > .actions #unregister-selected { dock: right; margin-right: 0; }
 ManagementScreen > .actions Shortcut.danger { color: $error; }

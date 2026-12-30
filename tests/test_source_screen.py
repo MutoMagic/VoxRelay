@@ -1,5 +1,6 @@
 import asyncio
 import re
+from itertools import pairwise
 
 from flask.testing import FlaskClient
 from rich.cells import cell_len
@@ -37,6 +38,7 @@ def test_recent_requests_are_bounded_and_filterable(client: FlaskClient, edge_re
             await pilot.pause()
             assert "test20" not in visible(terminal) or "test06" in visible(terminal)
             await pilot.press("pageup", "down", "enter")
+            await pilot.press("tab", "tab", "tab", "tab")
             assert "Studio19" in visible(terminal)
             await pilot.press("escape")
             await pilot.press(*"studio17")
@@ -333,7 +335,7 @@ def test_manage_source_with_mouse(client, config_path):
             assert "Ctrl+S 保存  Esc 返回" in form
             assert "取消登记" not in form
             assert "顺序" not in form
-            assert "请求方式" in form and "User-Agent" in form
+            assert "请求方式" in form and "Origin" in form
             assert (
                 form.index("来源名称")
                 < form.index("使用的规则集")
@@ -759,7 +761,7 @@ def test_source_tabs_preserve_cursor_scroll_and_filters(
             await pilot.double_click(history, offset=(36, 2))
             await pilot.pause()
             assert "来源设置  未登记" in visible(terminal)
-            assert terminal.screen.query_one(Input).value == ""
+            assert terminal.screen.query_one("#source-name", Input).value == ""
 
     for size in ((80, 24), (120, 30)):
         asyncio.run(run(size))
@@ -828,6 +830,7 @@ def test_header_picker_and_registration(client, config_path, caplog):
             assert "未保存" not in visible(terminal)
             await pilot.press("escape", "enter")
             await pilot.press(*(["tab"] * 6))
+            await pilot.pause()
             assert "从本次请求选取" in visible(terminal)
             await pilot.click("#pick-headers")
             await pilot.pause()
@@ -911,8 +914,34 @@ def test_source_form_layout_and_dialog_controls(client):
             assert isinstance(editor, SourceEditor)
             fields = list(editor.query(".field"))
             assert len(fields) == 6 and all(row.region.height == 3 for row in fields)
-            assert len({row.children[1].region.x for row in fields}) == 1
-            assert len({row.children[0].region.x for row in fields}) == 1
+            assert editor.headers_input.region.height == 7
+            assert editor.headers_input.region.width == fields[4].region.width
+            scrollbar = editor.query_one("VerticalScroll").vertical_scrollbar
+            assert scrollbar.region.x - editor.headers_input.region.right == 2
+            assert scrollbar.region.x - fields[-1].region.right == 2
+            if size[0] == 120:
+                assert fields[0].region.y == fields[1].region.y
+                assert fields[2].region.y == fields[3].region.y
+                assert fields[0].region.right < fields[1].region.x
+                assert fields[4].region.bottom < fields[5].region.y
+            else:
+                assert all(a.region.bottom < b.region.y for a, b in pairwise(fields))
+            footer_region = editor.query_one(".actions").region
+            assert (
+                editor.query_one("VerticalScroll").region.bottom + 1 == footer_region.y
+            )
+            assert editor.query_one("#save-source").region.x == fields[0].region.x
+            assert (
+                editor.query_one("#source-help").region.right
+                == editor.query_one("#pick-headers").region.right
+                == editor.headers_input.region.right
+            )
+            matching, headers = editor.query(".group-label")
+            assert (
+                matching.region.y - fields[1].region.bottom
+                == headers.region.y - fields[-1].region.bottom
+                == 1
+            )
             footer = next(
                 line for line in visible(terminal).splitlines() if "Ctrl+S 保存" in line
             )
@@ -936,14 +965,11 @@ def test_source_form_layout_and_dialog_controls(client):
             await pilot.click("#close-help")
             await pilot.pause()
             assert isinstance(terminal.screen, SourceEditor)
-            if size[0] == 120:
-                assert (
-                    editor.headers_input.region.bottom
-                    <= editor.query_one(".actions").region.y - 1
-                )
             await pilot.press(*(["tab"] * 6))
             await pilot.pause()
             assert editor.headers_input.has_focus
+            assert editor.query_one(".actions").region == footer_region
+            assert editor.headers_input.region.bottom + 1 == footer_region.y
             assert any(
                 "自定义请求头" in line and line.rstrip().endswith("F2 从本次请求选取")
                 for line in visible(terminal).splitlines()
@@ -963,3 +989,80 @@ def test_source_form_layout_and_dialog_controls(client):
 
     for size in ((80, 24), (120, 30)):
         asyncio.run(run(size))
+
+
+def test_source_field_clicks_and_responsive_dropdown(client):
+    from werkzeug.datastructures import Headers
+
+    from speech.source_screen import SourceEditor, SourceField
+
+    app.extensions["recent_requests"].record(
+        "POST", Headers({"Origin": "https://example.com"}), "sample"
+    )
+
+    async def run():
+        terminal = VoxRelay(app)
+        async with terminal.run_test(size=(120, 30)) as pilot:
+            await pilot.press("f3", "enter", *"abcdef")
+            editor = terminal.screen
+            assert isinstance(editor, SourceEditor)
+            name, rules, method, origin, *_ = editor.query(SourceField)
+            await pilot.click(origin, offset=(1, 2))
+            assert editor.origin.has_focus
+            await pilot.click(name.label)
+            assert editor.title_input.has_focus
+            await pilot.click(editor.title_input, offset=(2, 0))
+            assert editor.title_input.cursor_position == 2
+            await pilot.click(rules, offset=(1, 0))
+            await pilot.pause()
+            assert editor.binding.expanded
+            rules_menu = editor.binding.query_one("SelectOverlay")
+            assert rules_menu.region.height == 11
+            # The upper blank row of the second option selects it.
+            await pilot.click(rules_menu, offset=(4, 4))
+            await pilot.pause()
+            assert editor.binding.value == "通用"
+            await pilot.click(method.label)
+            await pilot.pause()
+            assert editor.method.expanded
+            menu = editor.method.query_one("SelectOverlay")
+            assert menu.styles.background.hex == "#FFFFFF"
+            assert tuple(menu.styles.padding) == (1, 1, 1, 1)
+            assert menu.region.height == 11
+            # The lower blank row of the first option selects it.
+            await pilot.click(menu, offset=(3, 3))
+            await pilot.pause()
+            assert editor.method.value == "GET"
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            assert method.region.bottom < origin.region.y
+            await pilot.press("enter")
+            await pilot.pause()
+            assert menu.region.height == 11
+            assert menu.region.bottom <= editor.query_one(".actions").region.y
+            await pilot.press("end", "enter")
+            assert editor.method.value == ""
+            await pilot.press("tab", "tab", "tab", "tab")
+            await pilot.pause()
+            assert editor.headers_input.has_focus
+            await pilot.resize_terminal(120, 42)
+            await pilot.pause()
+            assert editor.headers_input.region.height > 7
+            assert (
+                editor.headers_input.region.bottom + 1
+                == editor.query_one(".actions").region.y
+            )
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            assert (
+                editor.headers_input.region.bottom
+                <= editor.query_one(".actions").region.y
+            )
+            await pilot.click(editor.headers_input, offset=(0, 0))
+            assert editor.headers_input.has_focus
+            await pilot.resize_terminal(48, 12)
+            await pilot.press(*(["shift+tab"] * 4), "enter")
+            await pilot.pause()
+            assert menu.region.bottom <= editor.query_one(".actions").region.y
+
+    asyncio.run(run())
