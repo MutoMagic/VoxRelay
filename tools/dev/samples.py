@@ -7,8 +7,8 @@ from speech.rules import DANMAKU, CollapseWhitespace, Reference, Replace, RuleSe
 from speech.sources import Source
 
 SOURCES = (
-    Source("RC"),
-    Source("直播弹幕机", DANMAKU.name, method="GET", product="LiveChat"),
+    Source("RC", headers=(("X-VoxRelay-Source", "RC"),)),
+    Source("直播弹幕机", DANMAKU.name, method="GET", user_agent="LiveChat"),
     Source("浏览器扩展（网页朗读与选中文本播报）", origin="https://reader.example"),
     Source("OBS Studio", method="POST", headers=(("X-Scene", "Live"),)),
 )

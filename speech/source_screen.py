@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, replace
 from typing import ClassVar
 
@@ -9,7 +10,17 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Input, Select, Static, Tab, Tabs
+from textual.widgets import (
+    Button,
+    DataTable,
+    Input,
+    Select,
+    SelectionList,
+    Static,
+    Tab,
+    Tabs,
+    TextArea,
+)
 
 from speech.config import ConfigStore, Settings
 from speech.controls import (
@@ -43,11 +54,18 @@ def registered_rows(settings: Settings, keyword: str) -> list[SourceRow]:
     for index, source in enumerate(settings.sources, 1):
         binding = source.ruleset or f"跟随默认（当前为「{settings.default}」）"
         features = [
-            value for value in (source.method, source.product, source.origin) if value
+            value
+            for value in (
+                source.method,
+                source.user_agent,
+                source.origin,
+                source._source,
+            )
+            if value
         ]
         features.extend(key for key, _ in source.headers)
         if not features:
-            features.append("仅按来源名称")
+            features.append("无匹配条件")
         if query in "  ".join([source.name, *features, binding]).casefold():
             rows.append(SourceRow(index, source))
     return rows
@@ -60,13 +78,13 @@ def recent_rows(
     query = keyword.strip().casefold()
     for index, entry in enumerate(recent, 1):
         match = match_source(settings.sources, entry)
-        source = match or entry.candidate
+        source = match or entry.registration()
         fields = [
             source.name,
-            entry.candidate.name,
+            entry.query_source or "",
             entry.method,
-            entry.product or "",
-            entry.origin or "",
+            entry.headers.get("User-Agent", ""),
+            entry.headers.get("Origin", ""),
             entry.content,
             f"{entry.seen:%H:%M:%S}",
             *(key for key, _ in source.headers),
@@ -200,13 +218,14 @@ class SourcePreview(VerticalScroll, can_focus=False):
             for label, value in (
                 ("请求方式", source.method),
                 ("Origin", source.origin),
-                ("UA 产品名", source.product),
+                ("User-Agent", source.user_agent),
+                ("_source", source._source),
                 *source.headers,
             )
             if value is not None
         ]
         lines = [source.name, f"使用的规则集  {binding}", "", "匹配条件"]
-        lines.extend(conditions or ["仅按 X-VoxRelay-Source 名称匹配"])
+        lines.extend(conditions or ["无匹配条件"])
         text = "\n".join(lines)
         if self.body.content != text:
             self.body.update(text)
@@ -283,7 +302,7 @@ class UnregisterDialog(ModalScreen[bool]):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "app.pop_screen", "返回"),
         ("left", "focus('#keep')", "保留"),
-        ("right", "focus('#confirm')", "确认"),
+        ("right", "focus('#confirm')", "删除"),
     ]
     AUTO_FOCUS = "#keep"
 
@@ -296,7 +315,7 @@ class UnregisterDialog(ModalScreen[bool]):
             "取消登记",
             Text(f"来源「{self.name_label}」的配置将被删除。"),
             ("keep", "保留"),
-            ("confirm", "确认"),
+            ("confirm", "删除"),
         )
 
     def on_click(self, event: events.Click) -> None:
@@ -372,7 +391,9 @@ class SourceScreen(ManagementScreen):
     def action_open(self) -> None:
         row = self.active.listing.selected
         if row:
-            self.app.push_screen(SourceEditor(self.store, row.source, new=row.new))
+            self.app.push_screen(
+                SourceEditor(self.store, row.source, new=row.new, recent=row.recent)
+            )
 
     def action_switch_tab(self) -> None:
         self.tabs.action_next_tab()
@@ -479,29 +500,111 @@ class SourceScreen(ManagementScreen):
             self.action_open()
 
 
+def parse_headers(text: str) -> tuple[tuple[str, str], ...]:
+    result = []
+    names = set()
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        key, sep, value = line.partition(":")
+        key = key.strip()
+        if not sep or not re.fullmatch(r"[!#$%&'*+.^_~|0-9A-Za-z`-]+", key):
+            raise ValueError(f"第 {number} 行请使用「请求头名称: 值」格式。")
+        if key.lower() in names:
+            raise ValueError(f"第 {number} 行的请求头名称重复。")
+        names.add(key.lower())
+        result.append((key, value.strip()))
+    return tuple(result)
+
+
+class HeaderPicker(ModalScreen[list[tuple[str, str]]]):
+    AUTO_FOCUS = "SelectionList"
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("enter", "accept", "填入", priority=True),
+        ("escape", "cancel", "返回"),
+    ]
+
+    def __init__(self, recent: RecentRequest):
+        super().__init__()
+        self.options = SelectionList[tuple[str, str]](
+            *((Text(f"{key}: {value}"), (key, value)) for key, value in recent.headers)
+        )
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog source-popup") as panel:
+            panel.border_title = "从本次请求选取"
+            yield self.options
+            with Horizontal():
+                yield Shortcut("空格", "选择", "toggle_header")
+                yield Shortcut("Enter", "填入", "accept", id="accept-headers")
+                yield Shortcut("Esc", "返回", "cancel")
+
+    def action_toggle_header(self) -> None:
+        self.options.action_select()
+
+    def action_accept(self) -> None:
+        self.dismiss(self.options.selected)
+
+    def action_cancel(self) -> None:
+        self.dismiss()
+
+
+class UserAgentHelp(ModalScreen[None]):
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "app.pop_screen", "返回")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog source-popup") as panel:
+            panel.border_title = "User-Agent 匹配"
+            yield Static(
+                "Chat     完整请求头值中包含 Chat\n=Chat    完整请求头值等于 Chat\n\n不支持通配符或正则表达式。"
+            )
+            with Horizontal():
+                yield Shortcut("Esc", "返回", "app.pop_screen", id="close-help")
+
+
 class SourceEditor(ManagementScreen):
     AUTO_FOCUS = "Input"
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "leave", "返回"),
         ("ctrl+s", "save", "保存"),
+        ("f1", "ua_help", "帮助"),
+        ("f2", "pick_headers", "从本次请求选取"),
     ]
     DEFAULT_CSS = """
+    SourceEditor > VerticalScroll { scrollbar-size-vertical: 1; }
+    SourceEditor .page-title, SourceEditor .group-label { text-style: bold; padding-left: 1; }
+    SourceEditor .group-label { height: 1; margin-top: 1; }
+    SourceEditor .group-label Static { width: 1fr; }
+    SourceEditor .group-label Shortcut { width: auto; text-style: none; margin-right: 1; }
+    SourceEditor .field { height: 3; padding: 1 1; background: #26282b; }
+    SourceEditor .field:even { background: #202225; }
+    SourceEditor .field > Static { width: 15; color: $text-muted; }
+    SourceEditor .field:focus-within, SourceEditor TextArea:focus {
+        background: #143d59; border-left: outer #70c8ff; padding: 1 1 1 0;
+    }
+    SourceEditor .field:focus-within > Static { color: $text; text-style: bold; }
     SourceEditor Input, SourceEditor Select { width: 1fr; }
-    SourceEditor .page-title, SourceEditor .group-label { text-style: bold; }
-    SourceEditor .field { height: auto; margin-top: 1; }
-    SourceEditor .field > Static { width: 14; color: $text-muted; }
-    SourceEditor Input, SourceEditor SelectCurrent { padding: 0 1; background: $surface-lighten-1; }
-    SourceEditor Input:focus, SourceEditor Select:focus SelectCurrent { background: $primary 35%; }
-    SourceEditor .group-label { margin-top: 2; }
+    SourceEditor Input, SourceEditor Input:focus, SourceEditor SelectCurrent,
+    SourceEditor Select:focus SelectCurrent { padding: 0; background: transparent; }
+    SourceEditor TextArea { width: 1fr; height: 4; padding: 0 1; background: #26282b; }
+    SourceEditor TextArea:focus { border-left: outer #70c8ff !important; padding: 0 1 0 0; }
+    SourceEditor > Horizontal.actions { padding: 0 1; }
+    SourceEditor > .actions #source-help { dock: right; margin-right: 0; }
     """
 
     def __init__(
-        self, store: ConfigStore, source: Source, *, new: bool = False
+        self,
+        store: ConfigStore,
+        source: Source,
+        *,
+        new: bool = False,
+        recent: RecentRequest | None = None,
     ) -> None:
         super().__init__()
         self.store = store
         self.original = None if new else source
         self.initial = source
+        self.recent = recent
         self.settings = store.load()
 
     def compose(self) -> ComposeResult:
@@ -521,31 +624,70 @@ class SourceEditor(ManagementScreen):
             )
             yield self.field("使用的规则集", self.binding)
             yield Static("匹配条件", classes="group-label")
-            yield Static(
-                "留空的条件会被忽略。全部留空时，仅按 X-VoxRelay-Source 名称匹配。",
-                classes="hint",
-            )
-            self.method = Input(
-                self.initial.method or "", placeholder="GET / POST", compact=True
+            self.method = Select(
+                [("GET", "GET"), ("POST", "POST"), ("不限", "")],
+                allow_blank=False,
+                value=self.initial.method or "",
+                compact=True,
             )
             yield self.field("请求方式", self.method)
             self.origin = Input(self.initial.origin or "", compact=True)
             yield self.field("Origin", self.origin)
-            self.product = Input(
-                self.initial.product or "", placeholder="不含版本号", compact=True
-            )
-            yield self.field("UA 产品名", self.product)
-            headers = tomlkit.inline_table()
-            headers.update(dict(self.initial.headers))
-            self.headers_input = Input(
-                headers.as_string() if headers else "",
-                placeholder='TOML 示例  { X-Device = "A" }',
+            self.user_agent = Input(self.initial.user_agent or "", compact=True)
+            yield self.field("User-Agent", self.user_agent)
+            self.query_source = Input(self.initial._source or "", compact=True)
+            yield self.field("_source", self.query_source)
+            self.headers_input = TextArea(
+                "\n".join(f"{k}: {v}" for k, v in self.initial.headers),
                 compact=True,
+                highlight_cursor_line=False,
             )
-            yield self.field("其他请求头", self.headers_input)
+            with Horizontal(classes="group-label"):
+                yield Static("自定义请求头")
+                if self.recent is not None:
+                    yield Shortcut(
+                        "F2", "从本次请求选取", "pick_headers", id="pick-headers"
+                    )
+            yield self.headers_input
         with Horizontal(classes="actions"):
             yield Shortcut("Ctrl+S", "保存", "save", id="save-source")
             yield Shortcut("Esc", "返回", "leave", id="leave-source")
+            yield Shortcut("F1", "帮助", "ua_help", id="source-help")
+
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        parent = event.widget.parent
+        if isinstance(parent, Horizontal) and parent.has_class("field"):
+            parent.scroll_visible(animate=False)
+        elif event.widget is self.headers_input:
+            self.headers_input.scroll_visible(animate=False)
+
+    def action_ua_help(self) -> None:
+        self.app.push_screen(UserAgentHelp())
+
+    def action_pick_headers(self) -> None:
+        if self.recent is None:
+            return
+
+        def fill(selected: list[tuple[str, str]] | None) -> None:
+            if not selected:
+                return
+            lines = self.headers_input.text.splitlines()
+            positions = {
+                line.partition(":")[0].strip().lower(): i
+                for i, line in enumerate(lines)
+                if ":" in line
+            }
+            for key, value in selected:
+                line = f"{key}: {value}"
+                index = positions.get(key.lower())
+                if index is None:
+                    lines.append(line)
+                else:
+                    lines[index] = line
+            self.headers_input.text = "\n".join(lines)
+            self.headers_input.focus()
+
+        self.app.push_screen(HeaderPicker(self.recent), fill)
 
     @staticmethod
     def field(label: str, control: Input | Select) -> Horizontal:
@@ -554,7 +696,7 @@ class SourceEditor(ManagementScreen):
     def has_changes(self) -> bool:
         try:
             return self.draft() != self.initial
-        except (ValueError, tomlkit.exceptions.TOMLKitError):
+        except ValueError:
             return True
 
     def update_status(self) -> None:
@@ -574,21 +716,18 @@ class SourceEditor(ManagementScreen):
     def on_select_changed(self) -> None:
         self.update_status()
 
+    def on_text_area_changed(self) -> None:
+        self.update_status()
+
     def draft(self) -> Source:
-        headers = tomlkit.parse(
-            "headers = " + (self.headers_input.value.strip() or "{}")
-        ).unwrap()["headers"]
-        if not isinstance(headers, dict) or not all(
-            isinstance(v, str) for v in headers.values()
-        ):
-            raise ValueError('请求头示例 { X-Device = "A" }')
         return Source(
-            self.title_input.value.strip(),
-            str(self.binding.value) or None,
-            self.method.value.strip().upper() or None,
-            self.origin.value.strip() or None,
-            self.product.value.strip() or None,
-            tuple(headers.items()),
+            name=self.title_input.value.strip(),
+            ruleset=str(self.binding.value) or None,
+            method=str(self.method.value) or None,
+            origin=self.origin.value.strip() or None,
+            user_agent=self.user_agent.value.strip() or None,
+            _source=self.query_source.value.strip() or None,
+            headers=parse_headers(self.headers_input.text),
         )
 
     def persist(self) -> bool:
@@ -599,7 +738,18 @@ class SourceEditor(ManagementScreen):
             ):
                 raise ValueError("来源配置已更改，请重新打开来源设置。")
             entries = list(current.sources)
+            if not self.title_input.value.strip():
+                raise ValueError("请输入来源名称")
             item = self.draft()
+            if any(
+                other != self.original and other.name == item.name for other in entries
+            ):
+                raise ValueError("来源名称不能重复。")
+            # Existing name-only entries can still release a ruleset binding.
+            if not item.has_conditions() and (
+                self.original is None or self.original.has_conditions()
+            ):
+                raise ValueError("请至少填写一个匹配条件。")
             rename = None
             if self.original:
                 entries[entries.index(self.original)] = item

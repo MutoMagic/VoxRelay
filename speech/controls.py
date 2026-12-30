@@ -153,6 +153,7 @@ ManagementScreen > * { margin: 0 2; }
 ManagementScreen > .page-title { margin: 1 2 0 2; }
 SourceScreen > #source-tabs { margin: 1 2 0 2; }
 ManagementScreen > .actions { height: 1; margin: 1 2; }
+SourceEditor > .actions { margin: 1 2 0 2; }
 ManagementScreen > .actions Shortcut { margin-right: 2; }
 ManagementScreen > .actions Shortcut.danger,
 SourceScreen > .actions #unregister-selected { dock: right; margin-right: 0; }
@@ -169,17 +170,18 @@ ModalScreen > .dialog {
     background: $surface; border: round $surface-lighten-2; padding: 1 2;
     overflow-y: auto;
 }
-.dialog.confirmation {
+.dialog.source-popup Horizontal { height: 1; margin-top: 1; }
+.dialog.source-popup Shortcut { margin-right: 4; }
+.dialog.source-popup > SelectionList, .dialog.source-popup > Static:first-child { margin-bottom: 0; text-style: none; }
+.dialog.confirmation, .dialog.source-popup {
     border: solid #bbc1c9;
     border-title-align: center; border-title-color: #ffd866; border-title-style: bold;
 }
 .confirmation Horizontal { height: 1; align: center middle; }
 .confirmation Button { margin-left: 2; min-width: 0; padding: 0; background: transparent; text-style: bold; }
 .confirmation Button:first-child { margin-left: 0; }
-.confirmation #discard, .confirmation #confirm { color: #ff6257; }
 .confirmation Button:hover { background: $surface-lighten-2; }
 .confirmation Button:focus { background: $primary; color: $text; background-tint: transparent; }
-.confirmation #discard:focus, .confirmation #confirm:focus { background: #ff6257; color: $surface; }
 .dialog > Static:first-child { text-style: bold; margin-bottom: 1; }
 .dialog > OptionList { height: auto; max-height: 10; border: none; margin-bottom: 1; }
 .dialog > Input, .dialog > .rule-actions { margin-bottom: 1; }

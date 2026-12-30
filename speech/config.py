@@ -126,14 +126,18 @@ def _source(item: dict[str, Any]) -> Source:
         isinstance(v, str) for v in (*item.values(), *headers.values())
     ):
         raise ValueError("来源字段和请求头值应为字符串。")
-    if not item.get("name", "").strip() or item.get("method", "GET") not in (
+    if not item.get("name", "").strip():
+        raise ValueError("请输入来源名称")
+    if item.get("method", "GET") not in (
         "GET",
         "POST",
     ):
-        raise ValueError("来源名称不能为空，请求方式应为 GET 或 POST。")
+        raise ValueError("请求方式应为 GET 或 POST。")
     keys = {key.lower() for key in headers}
-    if len(keys) != len(headers) or "x-voxrelay-source" in keys or "" in keys:
-        raise ValueError("附加请求头不能重名、留空或使用 X-VoxRelay-Source。")
+    if len(keys) != len(headers) or "" in keys:
+        raise ValueError("自定义请求头名称不能重复或留空。")
+    if "product" in item:
+        item.setdefault("user_agent", item.pop("product"))
     return Source(**item, headers=tuple(headers.items()))
 
 
@@ -267,7 +271,16 @@ def _write_sources(
     tables: list[Table] = []
     for source in sources:
         table = existing.get(source.name, tomlkit.table())
-        for key in ("name", "ruleset", "method", "origin", "product", "headers"):
+        table.pop("product", None)
+        for key in (
+            "name",
+            "ruleset",
+            "method",
+            "origin",
+            "user_agent",
+            "_source",
+            "headers",
+        ):
             value = (
                 dict(source.headers) or None
                 if key == "headers"

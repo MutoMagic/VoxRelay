@@ -89,6 +89,7 @@ def create_speech() -> ResponseReturnValue:
         payload = request.get_json(silent=True)
     else:
         payload = dict(request.args)
+        payload.pop("_source", None)
         payload.setdefault("model", SPEECH_MODEL)
         if "speed" in payload:
             payload["speed"] = request.args.get("speed", type=float)
@@ -170,7 +171,7 @@ def create_speech() -> ResponseReturnValue:
     try:
         settings = current_app.config["CONFIG_STORE"].load()
         entry = current_app.extensions["recent_requests"].record(
-            request.method, request.headers, text
+            request.method, request.headers, text, request.args.get("_source")
         )
         source = match_source(settings.sources, entry, current_app.logger)
         selected = source.ruleset if source else None
@@ -201,7 +202,7 @@ def create_speech() -> ResponseReturnValue:
             "微软 Edge 未能生成音频。", status=502, error_type="server_error"
         )
 
-    client = source.name if source else entry.candidate.name
+    client = source.name if source else "未登记"
     current_app.logger.debug("%s %s", voice, rate)
     current_app.logger.info("%s [%s] %s", client, ruleset.name, text)
     return Response(audio, mimetype="audio/mpeg")
