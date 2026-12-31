@@ -92,7 +92,7 @@ def test_register_rename_restart_and_unregister(
             assert "浏览器扩展 hdhinadi" not in visible(terminal)
             await pilot.press("enter")
             assert "Danmaku" in visible(terminal)
-            assert "来源设置  未登记" in visible(terminal)
+            assert re.search(r"来源设置 +未登记", visible(terminal))
             assert "Ctrl+S 保存  Esc 返回" in visible(terminal)
             assert "未保存" not in visible(terminal)
             await pilot.press("escape")
@@ -110,15 +110,15 @@ def test_register_rename_restart_and_unregister(
             assert "[ 保存 ]  [ 不保存 ]  [ 取消 ]" in visible(terminal)
             assert "来源设置" in visible(terminal)
             await pilot.press("enter")
-            assert "来源设置  未保存" in visible(terminal)
+            assert re.search(r"来源设置 +未保存", visible(terminal))
             await pilot.press("escape", "right", "escape")
-            assert "来源设置  未保存" in visible(terminal)
+            assert re.search(r"来源设置 +未保存", visible(terminal))
             await pilot.press("escape")
             await pilot.click(offset=(0, 0))
             await pilot.pause()
-            assert "来源设置  未保存" in visible(terminal)
+            assert re.search(r"来源设置 +未保存", visible(terminal))
             await pilot.press("backspace")
-            assert "来源设置  未登记" in visible(terminal)
+            assert re.search(r"来源设置 +未登记", visible(terminal))
             assert "F9 取消登记" not in visible(terminal)
             assert not terminal.screen.query("PageHelp")
             await pilot.press("home", "ctrl+k", *"Studio", "tab", "enter")
@@ -498,7 +498,7 @@ ruleset = "通用"
             )
             await pilot.click("#open-source")
             await pilot.pause()
-            assert "来源设置  未登记" in visible(terminal)
+            assert re.search(r"来源设置 +未登记", visible(terminal))
 
     asyncio.run(run())
 
@@ -642,7 +642,7 @@ def test_recent_requests_follow_current_matches(client, config_path, edge_reques
             assert visible(terminal).count("未登记") == 3
             assert "Enter 登记" in visible(terminal)
             await pilot.press("enter")
-            assert "来源设置  未登记" in visible(terminal)
+            assert re.search(r"来源设置 +未登记", visible(terminal))
             await pilot.press(*"Reader", "ctrl+s", "escape")
             assert "Enter 打开" in visible(terminal)
             assert visible(terminal).count("弹幕：  原文") == 3
@@ -757,7 +757,7 @@ def test_source_tabs_preserve_cursor_scroll_and_filters(
             assert "来源管理" in visible(terminal)
             await pilot.double_click(history, offset=(36, 2))
             await pilot.pause()
-            assert "来源设置  未登记" in visible(terminal)
+            assert re.search(r"来源设置 +未登记", visible(terminal))
             assert terminal.screen.query_one("#source-name", Input).value == ""
 
     for size in ((80, 24), (120, 30)):
@@ -926,10 +926,15 @@ def test_source_form_layout_and_dialog_controls(client):
                 assert fields[4].region.bottom < fields[5].region.y
             else:
                 assert all(a.region.bottom < b.region.y for a, b in pairwise(fields))
+            title_region = editor.query_one(".page-title").region
             footer_region = editor.query_one(".actions").region
-            assert (
-                editor.query_one("VerticalScroll").region.bottom + 1 == footer_region.y
-            )
+            scroll_region = editor.query_one("VerticalScroll").region
+            assert title_region.height == 3
+            assert title_region.bottom + 1 == scroll_region.y
+            assert scroll_region.bottom + 1 == footer_region.y
+            lines = visible(terminal).splitlines()
+            assert lines[title_region.bottom - 1] == lines[footer_region.y]
+            assert "─" in lines[footer_region.y]
             assert editor.query_one("#save-source").region.x == fields[0].region.x
             assert (
                 editor.query_one("#source-help").region.right
@@ -971,7 +976,7 @@ def test_source_form_layout_and_dialog_controls(client):
             assert editor.query_one(".actions").region == footer_region
             assert editor.headers_input.region.bottom + 1 == footer_region.y
             assert any(
-                "自定义请求头" in line and line.rstrip().endswith("F2 从本次请求选取")
+                "自定义请求头" in line and "F2 从本次请求选取" in line
                 for line in visible(terminal).splitlines()
             )
             await pilot.click("#pick-headers")
@@ -982,6 +987,11 @@ def test_source_form_layout_and_dialog_controls(client):
             await pilot.click("#accept-headers")
             await pilot.pause()
             assert editor.headers_input.text == "X-One: first"
+            assert editor.query_one(".page-title").region == title_region
+            lines = visible(terminal).splitlines()
+            title = next(line for line in lines if "来源设置" in line)
+            assert title.rstrip().endswith("未保存")
+            assert cell_len(title.rstrip()) == cell_len(footer.rstrip())
             await pilot.press(*(["shift+tab"] * 6))
             await pilot.pause()
             assert terminal.focused is editor.title_input

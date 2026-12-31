@@ -151,6 +151,11 @@ MANAGEMENT_CSS = """
 .page-title > Static:first-child { width: 1fr; }
 ManagementScreen > * { margin: 0 2; }
 ManagementScreen > .page-title { margin: 1 2 0 2; }
+SourceEditor > .page-title {
+    height: 3; margin: 0 2; padding: 1 3 0 0; border-bottom: solid #36393e;
+}
+SourceEditor.wide > .page-title { margin: 0 8; }
+SourceEditor.short > .page-title { height: 1; margin: 0 2; padding-top: 0; border-bottom: none; }
 SourceScreen > #source-tabs { margin: 1 2 0 2; }
 ManagementScreen > .actions { height: 1; margin: 1 2; }
 SourceEditor > .actions { margin: 1 2 0 2; height: 2; border-top: solid #36393e; }

@@ -635,7 +635,7 @@ class SourceEditor(ManagementScreen):
     SourceEditor > .actions #source-help { dock: right; }
     SourceEditor.short TextArea { min-height: 5; }
     SourceEditor.short Select SelectOverlay:focus { padding: 0 1; max-height: 3; }
-    SourceEditor.wide > .page-title { padding: 0 6; }
+    SourceEditor #source-status { width: auto; }
     SourceEditor.wide .pair { layout: horizontal; }
     SourceEditor.wide .pair .field:first-child { width: 47fr; margin-right: 3; }
     SourceEditor.wide .pair .field:last-child { width: 54fr; margin-top: 0; }
@@ -657,8 +657,10 @@ class SourceEditor(ManagementScreen):
         self.settings = store.load()
 
     def compose(self) -> ComposeResult:
-        self.status = Static(classes="page-title")
-        yield self.status
+        with Horizontal(classes="page-title"):
+            yield Static("来源设置")
+            self.status = Static(id="source-status")
+            yield self.status
         with SourceForm(), Vertical(classes="form-body"):
             with Vertical(classes="pair"):
                 self.title_input = Input(
@@ -776,12 +778,12 @@ class SourceEditor(ManagementScreen):
             return True
 
     def update_status(self) -> None:
-        title = Text("来源设置")
+        status = Text()
         if self.has_changes():
-            title.append("  未保存", style="yellow")
+            status.append("未保存", style="yellow")
         elif self.original is None:
-            title.append("  未登记", style="dim")
-        self.status.update(title)
+            status.append("未登记", style="dim")
+        self.status.update(status)
 
     def on_mount(self) -> None:
         self.update_status()
