@@ -816,7 +816,13 @@ def test_header_picker_and_registration(client, config_path, caplog):
             await pilot.pause()
             await pilot.press("f2")
             assert "Bearer chosen" in visible(terminal)
-            await pilot.press("space", "down", "space", "enter")
+            await pilot.press("space", "down")
+            output = visible(terminal)
+            assert "  [*] Authorization: Bearer chosen" in output
+            assert "❯ [ ] Cookie: session=abc" in output
+            await pilot.press("space")
+            assert "❯ [*] Cookie: session=abc" in visible(terminal)
+            await pilot.press("enter")
             await pilot.pause()
             assert (
                 editor.headers_input.text
@@ -828,7 +834,7 @@ def test_header_picker_and_registration(client, config_path, caplog):
             await pilot.press("escape", "enter")
             await pilot.press(*(["tab"] * 6))
             await pilot.pause()
-            assert "从本次请求选取" in visible(terminal)
+            assert "从本次请求中选取" in visible(terminal)
             await pilot.click("#pick-headers")
             await pilot.pause()
             assert terminal.screen.is_modal
@@ -976,13 +982,15 @@ def test_source_form_layout_and_dialog_controls(client):
             assert editor.query_one(".actions").region == footer_region
             assert editor.headers_input.region.bottom + 1 == footer_region.y
             assert any(
-                "自定义请求头" in line and "F2 从本次请求选取" in line
+                "自定义请求头" in line and "F2 从本次请求中选取" in line
                 for line in visible(terminal).splitlines()
             )
             await pilot.click("#pick-headers")
             await pilot.pause()
-            assert terminal.screen.query_one(".dialog").border_title == "从本次请求选取"
-            assert "空格 选择    Enter 填入    Esc 返回" in visible(terminal)
+            assert (
+                terminal.screen.query_one(".dialog").border_title == "从本次请求中选取"
+            )
+            assert "Space 选择    Enter 填入    Esc 返回" in visible(terminal)
             await pilot.click("SelectionList", offset=(5, 0))
             await pilot.click("#accept-headers")
             await pilot.pause()

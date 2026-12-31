@@ -5,12 +5,15 @@ from typing import ClassVar
 import tomlkit
 from flask import Flask
 from rich.cells import cell_len
+from rich.segment import Segment
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
+from textual.strip import Strip
 from textual.widgets import (
     Button,
     DataTable,
@@ -525,6 +528,32 @@ def parse_headers(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(result)
 
 
+class HeaderList(SelectionList[tuple[str, str]]):
+    def _get_left_gutter_width(self) -> int:
+        return 6  # "❯ [*] "
+
+    def render_line(self, y: int) -> Strip:
+        # Keep OptionList's prompt and replace SelectionList's checkbox.
+        line = OptionList.render_line(self, y)
+        index = self.scroll_offset.y + y
+        if index >= self.option_count:
+            return line
+        selected = self.get_option_at_index(index).value in self.selected
+        cursor = "❯ " if self.highlighted == index else "  "
+        mark = "[*] " if selected else "[ ] "
+        prefix = (
+            Strip(
+                [
+                    Segment(cursor, Style(color="#80caff")),
+                    Segment(mark, Style(color="#65d890" if selected else "#a6a6a6")),
+                ]
+            )
+            .apply_style(self.rich_style)
+            .apply_meta({"option": index})
+        )
+        return Strip.join([prefix, line])
+
+
 class HeaderPicker(ModalScreen[list[tuple[str, str]]]):
     AUTO_FOCUS = "SelectionList"
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -534,16 +563,16 @@ class HeaderPicker(ModalScreen[list[tuple[str, str]]]):
 
     def __init__(self, recent: RecentRequest):
         super().__init__()
-        self.options = SelectionList[tuple[str, str]](
+        self.options = HeaderList(
             *((Text(f"{key}: {value}"), (key, value)) for key, value in recent.headers)
         )
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog source-popup") as panel:
-            panel.border_title = "从本次请求选取"
+            panel.border_title = "从本次请求中选取"
             yield self.options
             with Horizontal():
-                yield Shortcut("空格", "选择", "toggle_header")
+                yield Shortcut("Space", "选择", "toggle_header")
                 yield Shortcut("Enter", "填入", "accept", id="accept-headers")
                 yield Shortcut("Esc", "返回", "cancel")
 
@@ -603,7 +632,7 @@ class SourceEditor(ManagementScreen):
         ("escape", "leave", "返回"),
         ("ctrl+s", "save", "保存"),
         ("f1", "ua_help", "帮助"),
-        ("f2", "pick_headers", "从本次请求选取"),
+        ("f2", "pick_headers", "从本次请求中选取"),
     ]
     DEFAULT_CSS = """
     SourceEditor > VerticalScroll { scrollbar-size-vertical: 1; scrollbar-gutter: stable; }
@@ -708,7 +737,7 @@ class SourceEditor(ManagementScreen):
                 yield Static("自定义请求头")
                 if self.recent is not None:
                     yield Shortcut(
-                        "F2", "从本次请求选取", "pick_headers", id="pick-headers"
+                        "F2", "从本次请求中选取", "pick_headers", id="pick-headers"
                     )
             yield self.headers_input
         with Horizontal(classes="actions"):

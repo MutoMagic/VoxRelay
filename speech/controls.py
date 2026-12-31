@@ -208,6 +208,9 @@ CopyDialog .rule-actions { margin-top: 1; }
 RuleList OptionList, RuleEditor OptionList, SourceEditor OptionList, ModalScreen OptionList { scrollbar-size-vertical: 0; }
 RuleList OptionList:hover, RuleEditor OptionList:hover, SourceEditor OptionList:hover, ModalScreen OptionList:hover { scrollbar-size-vertical: 1; }
 OptionList > .option-list--option-hover { background: $primary 40%; }
+HeaderList > .option-list--option-highlighted, HeaderList > .option-list--option-hover {
+    background: transparent; color: $foreground; text-style: none;
+}
 RuleEditor Input, SourceScreen Input, RuleList Input,
 ModalScreen Input {
     background: $boost;
