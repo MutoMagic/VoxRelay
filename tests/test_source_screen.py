@@ -953,20 +953,20 @@ def test_source_form_layout_and_dialog_controls(client):
             assert footer.rstrip().endswith("F1 帮助") and "F2" not in footer
             await pilot.click("#source-help")
             await pilot.pause()
-            assert (
-                terminal.screen.query_one(".dialog").border_title == "User-Agent 匹配"
-            )
+            dialog = terminal.screen.query_one(".dialog")
+            assert dialog.border_title == "帮助"
             lines = visible(terminal).splitlines()
-            assert (
-                len(
-                    {
-                        cell_len(line.split("完整请求头值")[0])
-                        for line in lines
-                        if "完整请求头值" in line
-                    }
-                )
-                == 1
-            )
+            body = dialog.content_region
+            assert [
+                line.split("│")[1].rstrip() for line in lines[body.y : body.bottom]
+            ] == [
+                "  User-Agent",
+                "    Chat     包含 Chat",
+                "    =Chat    完全等于 Chat",
+                "    不支持通配符或正则表达式。",
+                "",
+                "  Esc 返回",
+            ]
             await pilot.click("#close-help")
             await pilot.pause()
             assert isinstance(terminal.screen, SourceEditor)

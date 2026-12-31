@@ -562,9 +562,16 @@ class UserAgentHelp(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog source-popup") as panel:
-            panel.border_title = "User-Agent 匹配"
+            panel.border_title = "帮助"
             yield Static(
-                "Chat     完整请求头值中包含 Chat\n=Chat    完整请求头值等于 Chat\n\n不支持通配符或正则表达式。"
+                Text.assemble(
+                    ("User-Agent\n", "bold #ffffff"),
+                    ("  Chat", "#ffd866"),
+                    "     包含 Chat\n",
+                    ("  =Chat", "#ffd866"),
+                    "    完全等于 Chat\n",
+                    ("  不支持通配符或正则表达式。", "#a6a6a6"),
+                )
             )
             with Horizontal():
                 yield Shortcut("Esc", "返回", "app.pop_screen", id="close-help")
