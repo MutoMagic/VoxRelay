@@ -609,7 +609,7 @@ class SourceEditor(ManagementScreen):
     SourceEditor .field { height: 3; padding: 1 2; background: #26282b; }
     SourceEditor .field:even { background: #202225; }
     SourceEditor .pair .field:last-child, SourceEditor .single { margin-top: 1; }
-    SourceEditor .field > Static { width: 14; color: $text-muted; }
+    SourceEditor .field > Static { width: 12; color: $text-muted; }
     SourceEditor .field:focus-within {
         background: #143d59; border-left: outer #70c8ff; padding: 1 2 1 1;
     }
@@ -639,8 +639,6 @@ class SourceEditor(ManagementScreen):
     SourceEditor.wide .pair { layout: horizontal; }
     SourceEditor.wide .pair .field:first-child { width: 47fr; margin-right: 3; }
     SourceEditor.wide .pair .field:last-child { width: 54fr; margin-top: 0; }
-    SourceEditor.wide .field > Static { width: 12; }
-    SourceEditor.wide .pair .field:last-child > Static { width: 14; }
     """
 
     def __init__(
@@ -666,7 +664,7 @@ class SourceEditor(ManagementScreen):
                 self.title_input = Input(
                     self.initial.name, compact=True, id="source-name"
                 )
-                yield SourceField("来源名称", self.title_input)
+                yield SourceField("名称", self.title_input)
                 self.binding = Select(
                     [
                         (Text(f"跟随默认（当前为「{self.settings.default}」）"), ""),
@@ -676,7 +674,7 @@ class SourceEditor(ManagementScreen):
                     value=self.initial.ruleset or "",
                     compact=True,
                 )
-                yield SourceField("使用的规则集", self.binding)
+                yield SourceField("规则集", self.binding)
             yield Static("匹配条件", classes="group-label")
             with Vertical(classes="pair"):
                 self.method = Select(

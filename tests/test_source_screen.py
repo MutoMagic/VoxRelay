@@ -336,11 +336,8 @@ def test_manage_source_with_mouse(client, config_path):
             assert "取消登记" not in form
             assert "顺序" not in form
             assert "请求方式" in form and "Origin" in form
-            assert (
-                form.index("来源名称")
-                < form.index("使用的规则集")
-                < form.index("匹配条件")
-            )
+            assert "来源名称" not in form and "使用的规则集" not in form
+            assert form.index("名称") < form.index("规则集") < form.index("匹配条件")
             await pilot.press("end", "x")
             assert "未保存" in visible(terminal)
             await click(" 保存 ")
@@ -900,7 +897,7 @@ def test_registration_requires_unique_name_and_condition(client, config_path):
 def test_source_form_layout_and_dialog_controls(client):
     from werkzeug.datastructures import Headers
 
-    from speech.source_screen import SourceEditor
+    from speech.source_screen import SourceEditor, SourceField
 
     app.extensions["recent_requests"].record(
         "GET", Headers({"X-One": "first", "X-Two": "second"}), "sample"
@@ -912,8 +909,11 @@ def test_source_form_layout_and_dialog_controls(client):
             await pilot.press("f3", "enter")
             editor = terminal.screen
             assert isinstance(editor, SourceEditor)
-            fields = list(editor.query(".field"))
+            fields = list(editor.query(SourceField))
             assert len(fields) == 6 and all(row.region.height == 3 for row in fields)
+            for field in fields:
+                assert field.label.region.width == 12
+                assert field.control.region.x - field.region.x == 14
             assert editor.headers_input.region.height == 7
             assert editor.headers_input.region.width == fields[4].region.width
             scrollbar = editor.query_one("VerticalScroll").vertical_scrollbar
@@ -985,7 +985,7 @@ def test_source_form_layout_and_dialog_controls(client):
             await pilot.press(*(["shift+tab"] * 6))
             await pilot.pause()
             assert terminal.focused is editor.title_input
-            assert "来源名称" in visible(terminal)
+            assert "名称" in visible(terminal)
 
     for size in ((80, 24), (120, 30)):
         asyncio.run(run(size))
