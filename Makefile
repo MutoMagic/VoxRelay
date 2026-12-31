@@ -1,6 +1,6 @@
 UV_RUN := uv run --locked
 
-.PHONY: test lint typecheck format format-check check run
+.PHONY: test lint typecheck format format-check check run dev
 
 test:
 	$(UV_RUN) python -m pytest
@@ -21,3 +21,6 @@ check: format-check lint typecheck test
 
 run:
 	$(UV_RUN) python app.py
+
+dev:
+	$(UV_RUN) python -m tools.dev
